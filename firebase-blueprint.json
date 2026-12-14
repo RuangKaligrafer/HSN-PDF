@@ -1,0 +1,341 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Google-authenticated user account with role, activation status, selected pricing plan, and enabled PDF workspace features.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified Google account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User display name from Google profile."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional Google profile avatar URL."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Application access role."
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["inactive", "pending", "active", "suspended"],
+          "description": "Admin approval and activation state."
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["none", "free", "starter", "pro", "studio"],
+          "description": "Selected or active pricing tier identifier."
+        },
+        "allowedFeatures": {
+          "type": "array",
+          "description": "Workspace feature keys unlocked by admin or free plan (max 7)."
+        },
+        "requestedFeatures": {
+          "type": "array",
+          "description": "Workspace feature keys requested by user (max 7)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp."
+        },
+        "activatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when admin activated the account."
+        },
+        "activatedBy": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Admin email who activated the account."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "accountStatus",
+        "planId",
+        "allowedFeatures",
+        "requestedFeatures",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Delegated admin record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "ActivationRequest": {
+      "title": "ActivationRequest",
+      "description": "User QRIS payment submission requesting account activation and specific feature access.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["starter", "pro", "studio"]
+        },
+        "planName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amountIdr": {
+          "type": "number"
+        },
+        "requestedFeatures": {
+          "type": "array",
+          "description": "Feature keys requested by the user (1 to 7)."
+        },
+        "payerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "paymentRef": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "qrisMerchant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "proofImageDataUrl": {
+          "type": "string",
+          "minLength": 25,
+          "maxLength": 300000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$",
+          "description": "Compressed base64 data URL of the user's QRIS transfer proof receipt."
+        },
+        "isUpgrade": {
+          "type": "boolean",
+          "description": "Whether this payment request is an upgrade from an existing active plan."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userEmail",
+        "userName",
+        "planId",
+        "planName",
+        "amountIdr",
+        "requestedFeatures",
+        "payerName",
+        "paymentRef",
+        "note",
+        "qrisMerchant",
+        "proofImageDataUrl",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Real-time notification delivered to the admin Google account when a user submits a QRIS payment request.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["new_payment_request"]
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["starter", "pro", "studio"]
+        },
+        "planName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amountIdr": {
+          "type": "number"
+        },
+        "requestedFeatures": {
+          "type": "array"
+        },
+        "isUpgrade": {
+          "type": "boolean"
+        },
+        "targetAdminEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "requestId",
+        "userId",
+        "userEmail",
+        "userName",
+        "planId",
+        "planName",
+        "amountIdr",
+        "requestedFeatures",
+        "targetAdminEmail",
+        "read",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User accounts keyed by Firebase Auth UID."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Delegated administrator entries keyed by UID."
+    },
+    "/activationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ActivationRequest" },
+      "description": "QRIS payment & feature activation requests."
+    },
+    "/adminNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Real-time notifications for admin approval."
+    }
+  }
+}

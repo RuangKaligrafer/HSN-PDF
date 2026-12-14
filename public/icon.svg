@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="hsn-bg-grad" x1="25" y1="25" x2="487" y2="487" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8" />
+      <stop offset="55%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <linearGradient id="hsn-accent-grad" x1="154" y1="358" x2="422" y2="115" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD" />
+      <stop offset="100%" stop-color="#FFFFFF" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded precision square base -->
+  <rect width="512" height="512" rx="128" fill="url(#hsn-bg-grad)" />
+
+  <!-- Subtle folded page silhouette corner -->
+  <path
+    d="M352 57.6H403.2C431.477 57.6 454.4 80.523 454.4 108.8V160L352 57.6Z"
+    fill="#FFFFFF"
+    fill-opacity="0.22"
+  />
+
+  <!-- Effortless upward flow / checkmark-arrow ribbon -->
+  <path
+    d="M108.8 185.6L169 245.8L288 125.4"
+    stroke="url(#hsn-accent-grad)"
+    stroke-width="33"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M233 125.4H291.8V184.3"
+    stroke="#FFFFFF"
+    stroke-width="31"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Crisp geometric HSN monogram -->
+  <text
+    x="256"
+    y="412"
+    text-anchor="middle"
+    fill="#FFFFFF"
+    font-family="Plus Jakarta Sans, Inter, DejaVu Sans, Arial, sans-serif"
+    font-size="146"
+    font-weight="800"
+    letter-spacing="10"
+  >HSN</text>
+</svg>

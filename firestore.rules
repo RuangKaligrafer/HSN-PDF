@@ -1,0 +1,386 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Reusable Hardened Primitives ──
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedSignedIn() &&
+        request.auth.token.email == 'randybarkah060301@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidFeatureList(features) {
+      return features is list
+        && features.size() <= 7
+        && features.hasOnly(['image-pdf', 'collage-pdf', 'word-pdf', 'pdf-editor', 'merge-split', 'compress-pdf', 'scan-pdf']);
+    }
+
+    function isValidPlanId(planId) {
+      return planId in ['none', 'free', 'starter', 'pro', 'studio'];
+    }
+
+    function isValidPaidPlanId(planId) {
+      return planId in ['starter', 'pro', 'studio'];
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'accountStatus',
+          'planId',
+          'allowedFeatures',
+          'requestedFeatures',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'accountStatus',
+          'planId',
+          'allowedFeatures',
+          'requestedFeatures',
+          'createdAt',
+          'updatedAt',
+          'activatedAt',
+          'activatedBy'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role in ['user', 'admin']
+        && data.accountStatus in ['inactive', 'pending', 'active', 'suspended']
+        && isValidPlanId(data.planId)
+        && isValidFeatureList(data.allowedFeatures)
+        && isValidFeatureList(data.requestedFeatures)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('activatedAt' in data) || data.activatedAt is timestamp)
+        && (!('activatedBy' in data) || (data.activatedBy is string && data.activatedBy.size() <= 200));
+    }
+
+    function isValidAdminEntry(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProofImage(url) {
+      return url is string
+        && url.size() >= 25
+        && url.size() <= 300000
+        && url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isValidActivationRequest(data) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'userEmail',
+          'userName',
+          'planId',
+          'planName',
+          'amountIdr',
+          'requestedFeatures',
+          'payerName',
+          'paymentRef',
+          'note',
+          'qrisMerchant',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'userEmail',
+          'userName',
+          'planId',
+          'planName',
+          'amountIdr',
+          'requestedFeatures',
+          'payerName',
+          'paymentRef',
+          'note',
+          'qrisMerchant',
+          'proofImageDataUrl',
+          'isUpgrade',
+          'status',
+          'adminNote',
+          'reviewedBy',
+          'reviewedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && isValidPaidPlanId(data.planId)
+        && data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 80
+        && data.amountIdr is int && data.amountIdr in [29000, 59000, 99000]
+        && isValidFeatureList(data.requestedFeatures) && data.requestedFeatures.size() >= 1
+        && data.payerName is string && data.payerName.size() >= 1 && data.payerName.size() <= 120
+        && data.paymentRef is string && data.paymentRef.size() <= 120
+        && data.note is string && data.note.size() <= 500
+        && data.qrisMerchant is string && data.qrisMerchant.size() >= 1 && data.qrisMerchant.size() <= 160
+        && (!('proofImageDataUrl' in data) || isValidProofImage(data.proofImageDataUrl))
+        && (!('isUpgrade' in data) || data.isUpgrade is bool)
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 500))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 200))
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminNotification(data) {
+      return data.keys().hasAll([
+          'id',
+          'type',
+          'requestId',
+          'userId',
+          'userEmail',
+          'userName',
+          'planId',
+          'planName',
+          'amountIdr',
+          'requestedFeatures',
+          'targetAdminEmail',
+          'read',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'type',
+          'requestId',
+          'userId',
+          'userEmail',
+          'userName',
+          'planId',
+          'planName',
+          'amountIdr',
+          'requestedFeatures',
+          'isUpgrade',
+          'targetAdminEmail',
+          'read',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.type == 'new_payment_request'
+        && isValidId(data.requestId)
+        && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && isValidPaidPlanId(data.planId)
+        && data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 80
+        && data.amountIdr is int && data.amountIdr in [29000, 59000, 99000]
+        && isValidFeatureList(data.requestedFeatures) && data.requestedFeatures.size() >= 1
+        && (!('isUpgrade' in data) || data.isUpgrade is bool)
+        && data.targetAdminEmail == 'randybarkah060301@gmail.com'
+        && data.read is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ── /users/{userId} ──
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == userId
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().role == 'admin' && incoming().accountStatus == 'active') ||
+          (
+            !isAdmin()
+            && incoming().role == 'user'
+            && incoming().accountStatus == 'inactive'
+            && incoming().planId == 'none'
+            && incoming().allowedFeatures.size() == 0
+            && incoming().requestedFeatures.size() == 0
+            && !('activatedAt' in incoming())
+            && !('activatedBy' in incoming())
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && (
+              (
+                incoming().allowedFeatures == existing().allowedFeatures
+                && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+              ) ||
+              (
+                incoming().allowedFeatures == existing().allowedFeatures
+                && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'planId', 'requestedFeatures', 'updatedAt'])
+                && incoming().accountStatus == 'pending'
+                && isValidPaidPlanId(incoming().planId)
+                && incoming().requestedFeatures.size() >= 1
+                && existing().accountStatus in ['inactive', 'pending']
+              ) ||
+              (
+                incoming().allowedFeatures == existing().allowedFeatures
+                && incoming().diff(existing()).affectedKeys().hasOnly(['requestedFeatures', 'updatedAt'])
+                && incoming().requestedFeatures.size() >= 1
+                && existing().accountStatus == 'active'
+              ) ||
+              (
+                existing().role == 'user'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'planId', 'allowedFeatures', 'requestedFeatures', 'updatedAt'])
+                && incoming().accountStatus == 'active'
+                && incoming().planId == 'free'
+                && incoming().allowedFeatures.size() == 2
+                && incoming().allowedFeatures.hasAll(['word-pdf', 'image-pdf'])
+                && incoming().allowedFeatures.hasOnly(['word-pdf', 'image-pdf'])
+                && incoming().requestedFeatures.size() == 2
+                && incoming().requestedFeatures.hasAll(['word-pdf', 'image-pdf'])
+                && incoming().requestedFeatures.hasOnly(['word-pdf', 'image-pdf'])
+                && (
+                  existing().accountStatus in ['inactive', 'pending'] ||
+                  (existing().accountStatus == 'active' && existing().planId == 'free')
+                )
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ── /admins/{adminUid} ──
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid)
+        && isAdmin()
+        && isValidAdminEntry(incoming())
+        && incoming().uid == adminUid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // ── /activationRequests/{requestId} ──
+    match /activationRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() || (isVerifiedSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isVerifiedSignedIn()
+        && isValidActivationRequest(incoming())
+        && incoming().id == requestId
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail == request.auth.token.email
+        && incoming().status == 'pending'
+        && ('proofImageDataUrl' in incoming())
+        && isValidProofImage(incoming().proofImageDataUrl)
+        && !('adminNote' in incoming())
+        && !('reviewedBy' in incoming())
+        && !('reviewedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidActivationRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().userEmail == existing().userEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // ── /adminNotifications/{notificationId} ──
+    match /adminNotifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(notificationId)
+        && isVerifiedSignedIn()
+        && isValidAdminNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail == request.auth.token.email
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/activationRequests/$(incoming().requestId));
+
+      allow update: if isValidId(notificationId)
+        && isAdmin()
+        && isValidAdminNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().requestId == existing().requestId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+  }
+}

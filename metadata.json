@@ -1,0 +1,8 @@
+{
+  "name": "HSN PDF Work",
+  "description": "Konverter PDF modern untuk mengubah gambar ke PDF, PDF ke gambar, serta menyusun beberapa gambar dalam 1 halaman PDF secara kustom dengan drag-and-drop dan pratinjau real-time.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
