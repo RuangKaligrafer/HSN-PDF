@@ -131,7 +131,7 @@ export const signInGoogleDrive = async (): Promise<{ user: User; accessToken: st
 export const getDriveAccessToken = (): string | null => cachedAccessToken;
 
 export const signOutGoogleDrive = async (): Promise<void> => {
-  await auth.signOut();
+  // Keep main application Firebase Auth session signed in; only clear Drive OAuth token
   cachedAccessToken = null;
 };
 

@@ -2,11 +2,13 @@ import { useCallback } from 'react';
 import {
   ArrowUpRight,
   Home,
-  Lock,
   LogOut,
   Maximize2,
+  Menu,
   Minimize2,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Shield,
   Sun,
   X,
@@ -15,11 +17,13 @@ import { useFullscreenManager } from '../hooks/useFullscreenManager';
 import { ToastMessage, WorkspaceMode } from '../types/pdf';
 import { HsnLogo } from './HsnLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { WORKSPACE_MODE_META } from './WorkspaceSidebar';
 
 interface HeaderProps {
   mode: WorkspaceMode;
-  onModeChange: (mode: WorkspaceMode) => void;
-  allowedFeatures: WorkspaceMode[];
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
+  onOpenMobileSidebar: () => void;
   isAdmin: boolean;
   canUpgrade?: boolean;
   unreadAdminCount?: number;
@@ -32,20 +36,11 @@ interface HeaderProps {
   onNotify?: (type: ToastMessage['type'], text: string) => void;
 }
 
-const NAV_ITEMS: Array<{ id: WorkspaceMode; label: string }> = [
-  { id: 'word-pdf', label: 'Word ⇄ PDF' },
-  { id: 'image-pdf', label: 'Gambar ⇄ PDF' },
-  { id: 'collage-pdf', label: 'Kolase' },
-  { id: 'merge-split', label: 'Gabung & Pecah' },
-  { id: 'compress-pdf', label: 'Kompres' },
-  { id: 'scan-pdf', label: 'Scan PDF' },
-  { id: 'pdf-editor', label: 'Edit PDF' },
-];
-
 export function Header({
   mode,
-  onModeChange,
-  allowedFeatures,
+  sidebarCollapsed,
+  onToggleSidebar,
+  onOpenMobileSidebar,
   isAdmin,
   canUpgrade = false,
   unreadAdminCount = 0,
@@ -73,62 +68,67 @@ export function Header({
     toggleFullscreen,
   } = useFullscreenManager(handleFullscreenBlocked);
 
-  const handleSelectNav = (itemId: WorkspaceMode, unlocked: boolean) => {
-    if (unlocked) {
-      onModeChange(itemId);
-    } else {
-      onNotify?.(
-        'info',
-        'Fitur ini belum aktif di paket Anda. Pilih paket dan bayar via QRIS untuk membuka aksesnya.'
-      );
-      onRequestUpgrade?.();
-    }
-  };
+  const activeMeta = WORKSPACE_MODE_META[mode];
+  const ActiveIcon = activeMeta.icon;
 
   return (
-    <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-sm">
-      <div className="h-14 px-4 sm:px-6 flex items-center justify-between gap-4 lg:gap-6 max-w-[1680px] mx-auto">
-        {/* Zone 1: Brand Wordmark with Custom HSN Emblem */}
-        <button
-          type="button"
-          onClick={() => (onBackToLanding ? onBackToLanding() : onModeChange(allowedFeatures[0] ?? 'image-pdf'))}
-          title="Kembali ke Halaman Utama"
-          className="flex items-center gap-2.5 text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
-        >
-          <HsnLogo className="w-8 h-8 shrink-0" />
-          <span className="text-[15px] font-bold tracking-tight">HSN PDF Converter</span>
-        </button>
+    <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0E1420]/95 backdrop-blur-sm shrink-0">
+      <div className="h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Left: Sidebar Toggle + Brand + Active Module Breadcrumb */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenMobileSidebar}
+            aria-label="Buka menu modul"
+            className="md:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
 
-        {/* Zone 2: Clean single-line tab navigation */}
-        <nav aria-label="Mode Konversi" className="hidden md:flex items-center gap-3.5 lg:gap-4 h-full overflow-x-auto">
-          {NAV_ITEMS.map((item) => {
-            const active = mode === item.id;
-            const unlocked = isAdmin || allowedFeatures.includes(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectNav(item.id, unlocked)}
-                title={unlocked ? item.label : `${item.label} (Perlu upgrade paket)`}
-                className={`relative h-full flex items-center gap-1 text-xs lg:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-blue-600 ${
-                  active
-                    ? 'text-slate-900 dark:text-white'
-                    : unlocked
-                    ? 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    : 'text-slate-400 dark:text-slate-600 hover:text-blue-600 dark:hover:text-blue-400'
-                }`}
-              >
-                {!unlocked && <Lock className="w-3 h-3 shrink-0" />}
-                <span>{item.label}</span>
-                {active && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-600 dark:bg-blue-500" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            aria-label={sidebarCollapsed ? 'Luaskan sidebar' : 'Ciutkan sidebar'}
+            title={sidebarCollapsed ? 'Luaskan sidebar' : 'Ciutkan sidebar'}
+            className="hidden md:inline-flex p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors shrink-0"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
 
-        {/* Zone 3: Admin/Home, Install PWA, Fullscreen toggle, Theme & Sign out */}
+          <button
+            type="button"
+            onClick={onBackToLanding}
+            title="Kembali ke Halaman Utama"
+            className="flex items-center gap-2 text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
+          >
+            <HsnLogo className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+            <span className="text-sm font-bold tracking-tight hidden sm:inline">
+              HSN PDF
+            </span>
+          </button>
+
+          <span
+            aria-hidden="true"
+            className="text-slate-300 dark:text-slate-700 text-sm select-none shrink-0"
+          >
+            /
+          </span>
+
+          <div className="flex items-center gap-2 min-w-0">
+            <ActiveIcon className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 hidden sm:block" />
+            <div className="min-w-0">
+              <span className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 truncate block">
+                {activeMeta.label}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Clean Workspace Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {isAdmin && onOpenAdminPanel && (
             <button
@@ -152,10 +152,10 @@ export function Header({
               type="button"
               onClick={onRequestUpgrade}
               title="Upgrade Paket Lifetime"
-              className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowUpRight className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Upgrade</span>
+              <span>Upgrade</span>
             </button>
           )}
 
@@ -164,10 +164,10 @@ export function Header({
               type="button"
               onClick={onBackToLanding}
               title="Beranda & Paket"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
             >
               <Home className="w-3.5 h-3.5" />
-              <span className="hidden 2xl:inline">Beranda</span>
+              <span className="hidden xl:inline">Beranda</span>
             </button>
           )}
 
@@ -192,7 +192,7 @@ export function Header({
                   ? 'Kembalikan Layar Penuh'
                   : 'Layar Penuh'
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                 pausedByFileDialog
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60'
                   : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80'
@@ -264,34 +264,6 @@ export function Header({
           </button>
         </div>
       )}
-
-      {/* Compact mobile navigation row */}
-      <nav
-        aria-label="Mode Konversi Mobile"
-        className="flex md:hidden overflow-x-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-2"
-      >
-        {NAV_ITEMS.map((item) => {
-          const active = mode === item.id;
-          const unlocked = isAdmin || allowedFeatures.includes(item.id);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelectNav(item.id, unlocked)}
-              className={`flex-1 min-w-fit py-2.5 text-xs font-medium text-center border-b-2 transition-colors whitespace-nowrap px-3 inline-flex items-center justify-center gap-1 ${
-                active
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-500'
-                  : unlocked
-                  ? 'border-transparent text-slate-500 dark:text-slate-400'
-                  : 'border-transparent text-slate-400 dark:text-slate-600'
-              }`}
-            >
-              {!unlocked && <Lock className="w-3 h-3 shrink-0" />}
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
     </header>
   );
 }

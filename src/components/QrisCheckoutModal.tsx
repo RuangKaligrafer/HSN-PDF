@@ -179,9 +179,12 @@ export function QrisCheckoutModal({
         'Bukti transfer & konfirmasi pembayaran berhasil dikirim. Menunggu aktivasi admin.'
       );
     } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
       onNotify(
         'error',
-        err instanceof Error ? err.message : 'Gagal mengirim konfirmasi pembayaran.'
+        msg && !msg.trim().startsWith('{')
+          ? msg
+          : 'Gagal mengirim konfirmasi pembayaran. Pastikan akun Google terverifikasi dan gambar bukti valid.'
       );
     } finally {
       setSubmitting(false);

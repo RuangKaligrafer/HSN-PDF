@@ -202,17 +202,20 @@ export function LandingPage({
     currentPlanRank <= 1 ? 'starter' : currentPlanRank === 2 ? 'pro' : 'studio';
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col overflow-x-clip">
       {/* Clean 3-zone Top Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-sm">
-        <div className="max-w-[1280px] mx-auto h-16 px-4 sm:px-6 flex items-center justify-between gap-8">
+        <div className="max-w-[1280px] mx-auto h-16 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
           {/* Zone 1: Single-line brand mark */}
           <a
             href="#beranda"
-            className="flex items-center gap-2.5 text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 sm:gap-2.5 text-slate-900 dark:text-white whitespace-nowrap shrink-0"
           >
-            <HsnLogo className="w-8 h-8 shrink-0" />
-            <span className="text-[15px] font-bold tracking-tight">HSN PDF Converter</span>
+            <HsnLogo className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+            <span className="text-sm sm:text-[15px] font-bold tracking-tight">
+              <span className="sm:hidden">HSN PDF</span>
+              <span className="hidden sm:inline">HSN PDF Converter</span>
+            </span>
           </a>
 
           {/* Zone 2: Clean single-line text links */}
@@ -247,7 +250,7 @@ export function LandingPage({
           </nav>
 
           {/* Zone 3: Single primary action + utility */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <PWAInstallButton />
 
             <button
@@ -264,10 +267,11 @@ export function LandingPage({
                 <button
                   type="button"
                   onClick={onOpenAdminPanel}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                 >
                   <Shield className="w-3.5 h-3.5" />
-                  Panel Admin
+                  <span className="sm:hidden">Admin</span>
+                  <span className="hidden sm:inline">Panel Admin</span>
                   {unreadAdminNotifications.length > 0 && (
                     <span className="font-mono tabular-nums">({unreadAdminNotifications.length})</span>
                   )}
@@ -276,16 +280,17 @@ export function LandingPage({
                 <button
                   type="button"
                   onClick={() => onEnterWorkspace(allowedFeatures[0])}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                 >
-                  Buka Aplikasi
+                  <span className="sm:hidden">Buka</span>
+                  <span className="hidden sm:inline">Buka Aplikasi</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => onOpenCheckout('pro')}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                 >
                   <QrCode className="w-3.5 h-3.5" />
                   Pilih Paket
@@ -296,10 +301,12 @@ export function LandingPage({
                 type="button"
                 disabled={signingIn}
                 onClick={handleGoogleLogin}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                aria-label="Masuk dengan Google"
+                title="Masuk dengan akun Google"
+                className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                {signingIn ? 'Memproses...' : 'Masuk dengan Google'}
+                <span>{signingIn ? 'Proses...' : 'Masuk'}</span>
               </button>
             )}
           </div>
@@ -399,10 +406,12 @@ export function LandingPage({
                     <button
                       type="button"
                       onClick={() => onEnterWorkspace(allowedFeatures[0])}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors max-w-full whitespace-nowrap shrink-0"
                     >
-                      Buka Workspace ({allowedFeatures.map((f) => getFeatureLabel(f)).join(', ')})
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <span className="truncate">
+                        Buka Workspace ({allowedFeatures.length} Modul)
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                     </button>
                     {canUpgradePlan && (
                       <button
@@ -486,10 +495,14 @@ export function LandingPage({
                       type="button"
                       disabled={signingIn}
                       onClick={handleGoogleLogin}
-                      className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0"
+                      aria-label="Masuk dengan Google"
+                      className="inline-flex items-center gap-2 px-5 sm:px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0"
                     >
                       <LogIn className="w-4 h-4" />
-                      {signingIn ? 'Menghubungkan Google...' : 'Masuk dengan Google'}
+                      <span className="sm:hidden">{signingIn ? 'Proses...' : 'Masuk'}</span>
+                      <span className="hidden sm:inline">
+                        {signingIn ? 'Menghubungkan Google...' : 'Masuk dengan Google'}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -805,7 +818,7 @@ export function LandingPage({
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   ) : currentPlanRank >= 2 ? (
-                    <span className="inline-block px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <span className="inline-block px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 text-center">
                       Anda sudah di paket bebas iklan &amp; watermark
                     </span>
                   ) : (

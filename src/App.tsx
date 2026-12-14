@@ -22,6 +22,7 @@ import { PdfToImageWorkspace } from './components/PdfToImageWorkspace';
 import { QrisCheckoutModal } from './components/QrisCheckoutModal';
 import { ScanPdfWorkspace } from './components/ScanPdfWorkspace';
 import { WordPdfWorkspace } from './components/WordPdfWorkspace';
+import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 import { formatIdr, getFeatureLabel, PaidPlanId } from './config/plans';
 import { useAuth } from './contexts/AuthContext';
 import { ToastMessage, UploadedImage, WorkspaceMode } from './types/pdf';
@@ -39,6 +40,7 @@ export default function App() {
     authReady,
     firebaseUser,
     account,
+    accountLoading,
     isAdmin,
     isActiveUser,
     allowedFeatures,
@@ -58,6 +60,15 @@ export default function App() {
     }
     return false;
   });
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('hsn-workspace-sidebar-collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const [driveOpen, setDriveOpen] = useState(false);
   const [activeDriveFolder, setActiveDriveFolder] =
@@ -109,6 +120,18 @@ export default function App() {
     }, 5000);
   }, []);
 
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('hsn-workspace-sidebar-collapsed', String(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
   // Enforce Auth & Admin/Activation gates cleanly
   useEffect(() => {
     if (!authReady) return;
@@ -120,11 +143,11 @@ export default function App() {
       setView('landing');
       return;
     }
-    if (view === 'workspace' && !isActiveUser) {
+    if (view === 'workspace' && !accountLoading && !isActiveUser) {
       setView('landing');
       return;
     }
-  }, [authReady, firebaseUser, isAdmin, isActiveUser, view]);
+  }, [authReady, firebaseUser, accountLoading, isAdmin, isActiveUser, view]);
 
   // Keep active workspace mode inside user's allowedFeatures
   useEffect(() => {
@@ -543,8 +566,9 @@ export default function App() {
         <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 transition-colors duration-150">
           <Header
             mode={mode}
-            onModeChange={setMode}
-            allowedFeatures={allowedFeatures}
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={handleToggleSidebar}
+            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             isAdmin={isAdmin}
             canUpgrade={canUpgradePlan}
             unreadAdminCount={unreadAdminNotifications.length}
@@ -564,7 +588,24 @@ export default function App() {
             />
           )}
 
-          <div className="flex-1 flex flex-col lg:flex-row min-h-0 lg:overflow-hidden">
+          <div className="flex-1 flex flex-col md:flex-row min-h-0 lg:overflow-hidden">
+            <WorkspaceSidebar
+              mode={mode}
+              onModeChange={setMode}
+              allowedFeatures={allowedFeatures}
+              isAdmin={isAdmin}
+              planId={account?.planId}
+              canUpgrade={canUpgradePlan}
+              collapsed={sidebarCollapsed}
+              onToggleCollapse={handleToggleSidebar}
+              mobileOpen={mobileSidebarOpen}
+              onCloseMobile={() => setMobileSidebarOpen(false)}
+              onBackToLanding={() => setView('landing')}
+              onOpenAdminPanel={() => setView('admin')}
+              onRequestUpgrade={() => handleOpenCheckout(nextUpgradePlanId)}
+              onNotify={notify}
+            />
+
             {/* Dockable Google Drive Browser Panel — drag directly onto any active workspace */}
             <GoogleDrivePanel
               open={driveOpen}

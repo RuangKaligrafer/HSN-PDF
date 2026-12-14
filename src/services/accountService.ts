@@ -106,7 +106,26 @@ export function isBootstrappedAdminEmail(email: string | null | undefined): bool
   return (email ?? '').toLowerCase() === ADMIN_EMAIL.toLowerCase();
 }
 
-export async function ensureUserAccount(user: User): Promise<UserAccountDoc> {
+const inFlightEnsureAccount = new Map<string, Promise<UserAccountDoc>>();
+
+export function ensureUserAccount(user: User): Promise<UserAccountDoc> {
+  const existingPromise = inFlightEnsureAccount.get(user.uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const run = ensureUserAccountInternal(user).finally(() => {
+    inFlightEnsureAccount.delete(user.uid);
+  });
+  inFlightEnsureAccount.set(user.uid, run);
+  return run;
+}
+
+async function ensureUserAccountInternal(user: User): Promise<UserAccountDoc> {
+  if (!user.emailVerified) {
+    throw new Error('Akun Google Anda belum terverifikasi emailnya.');
+  }
+
   const path = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   const safeEmail = sanitizeText(user.email, 200, 'pengguna@google.com');
@@ -149,12 +168,14 @@ export async function ensureUserAccount(user: User): Promise<UserAccountDoc> {
 
     const data = snap.data() as UserAccountDoc;
 
+    const currentFeatures = Array.isArray(data.allowedFeatures) ? data.allowedFeatures : [];
+
     // Ensure bootstrapped admin email always keeps full admin access
     if (
       isBootAdmin &&
       (data.role !== 'admin' ||
         data.accountStatus !== 'active' ||
-        data.allowedFeatures.length < ALL_FEATURE_KEYS.length)
+        currentFeatures.length < ALL_FEATURE_KEYS.length)
     ) {
       await updateDoc(userRef, {
         role: 'admin',
@@ -175,8 +196,8 @@ export async function ensureUserAccount(user: User): Promise<UserAccountDoc> {
       data.role === 'user' &&
       data.accountStatus === 'active' &&
       data.planId === 'free' &&
-      (!FREE_PLAN_FEATURES.every((f) => data.allowedFeatures?.includes(f)) ||
-        data.allowedFeatures.length !== FREE_PLAN_FEATURES.length)
+      (!FREE_PLAN_FEATURES.every((f) => currentFeatures.includes(f)) ||
+        currentFeatures.length !== FREE_PLAN_FEATURES.length)
     ) {
       await updateDoc(userRef, {
         accountStatus: 'active',
@@ -230,11 +251,12 @@ export async function activateFreeAdPlan(user: User): Promise<UserAccountDoc> {
       throw new Error('Akun Anda sedang ditangguhkan oleh admin.');
     }
 
+    const existingFeatures = Array.isArray(current.allowedFeatures) ? current.allowedFeatures : [];
     const alreadySyncedFree =
       current.accountStatus === 'active' &&
       current.planId === 'free' &&
-      current.allowedFeatures.length === FREE_PLAN_FEATURES.length &&
-      FREE_PLAN_FEATURES.every((f) => current.allowedFeatures.includes(f));
+      existingFeatures.length === FREE_PLAN_FEATURES.length &&
+      FREE_PLAN_FEATURES.every((f) => existingFeatures.includes(f));
 
     if (alreadySyncedFree) {
       return current;
@@ -251,7 +273,10 @@ export async function activateFreeAdPlan(user: User): Promise<UserAccountDoc> {
     const refreshed = await getDoc(userRef);
     return refreshed.data() as UserAccountDoc;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('ditangguhkan')) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('ditangguhkan') || error.message.includes('terverifikasi'))
+    ) {
       throw error;
     }
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -307,6 +332,8 @@ export async function submitActivationPaymentRequest(params: {
   ) {
     throw new Error('Unggah foto atau screenshot bukti transfer QRIS yang valid terlebih dahulu.');
   }
+
+  await ensureUserAccount(user);
 
   const requestId = makeFirestoreSafeId('req');
   const notificationId = makeFirestoreSafeId('notif');

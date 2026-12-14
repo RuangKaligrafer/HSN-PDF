@@ -1,51 +1,118 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="hsn-bg-grad" x1="25" y1="25" x2="487" y2="487" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1D4ED8" />
-      <stop offset="55%" stop-color="#2563EB" />
-      <stop offset="100%" stop-color="#0284C7" />
+    <linearGradient id="sqBg" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F1F5F9" />
     </linearGradient>
-    <linearGradient id="hsn-accent-grad" x1="154" y1="358" x2="422" y2="115" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#BAE6FD" />
-      <stop offset="100%" stop-color="#FFFFFF" />
+    <linearGradient id="tealCyan" x1="120" y1="80" x2="400" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4" />
+      <stop offset="55%" stop-color="#0891B2" />
+      <stop offset="100%" stop-color="#0369A1" />
+    </linearGradient>
+    <linearGradient id="hsnGrad" x1="155" y1="135" x2="345" y2="235" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00A8C6" />
+      <stop offset="100%" stop-color="#0369A1" />
+    </linearGradient>
+    <linearGradient id="swooshGrad" x1="88" y1="335" x2="424" y2="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0369A1" />
+      <stop offset="45%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+    <linearGradient id="baseDocGrad" x1="138" y1="275" x2="368" y2="438" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#074B78" />
+    </linearGradient>
+    <linearGradient id="flapGrad" x1="312" y1="78" x2="366" y2="142" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#0891B2" />
     </linearGradient>
   </defs>
 
-  <!-- Rounded precision square base -->
-  <rect width="512" height="512" rx="128" fill="url(#hsn-bg-grad)" />
+  <!-- Crisp white squircle container -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#sqBg)" stroke="#E2E8F0" stroke-width="4" />
 
-  <!-- Subtle folded page silhouette corner -->
-  <path
-    d="M352 57.6H403.2C431.477 57.6 454.4 80.523 454.4 108.8V160L352 57.6Z"
-    fill="#FFFFFF"
-    fill-opacity="0.22"
-  />
+  <!-- Decorative subtle light-blue gears (left) -->
+  <g fill="#93C5FD" opacity="0.85">
+    <path d="M98 205l5-10 9 3 6-8-6-9 8-6 9 6 8-6-3-9 10-5 2 10h10l2-10 10 5-3 9 8 6 9-6 8 6-6 9 6 8 9-3 5 10-9 5v10l9 5-5 10-9-3-6 8 6 9-8 6-9-6-8 6 3 9-10 5-2-10h-10l-2 10-10-5 3-9-8-6-9 6-8-6 6-9-6-8-9 3-5-10 9-5v-10z" transform="translate(24 114) scale(0.42)" />
+    <circle cx="88" cy="211" r="7" fill="#FFFFFF" />
+    <path d="M98 205l5-10 9 3 6-8-6-9 8-6 9 6 8-6-3-9 10-5 2 10h10l2-10 10 5-3 9 8 6 9-6 8 6-6 9 6 8 9-3 5 10-9 5v10l9 5-5 10-9-3-6 8 6 9-8 6-9-6-8 6 3 9-10 5-2-10h-10l-2 10-10-5 3-9-8-6-9 6-8-6 6-9-6-8-9 3-5-10 9-5v-10z" transform="translate(65 92) scale(0.27)" />
+    <circle cx="106" cy="155" r="4.5" fill="#FFFFFF" />
+  </g>
 
-  <!-- Effortless upward flow / checkmark-arrow ribbon -->
+  <!-- Decorative subtle light-blue gears (right) -->
+  <g fill="#93C5FD" opacity="0.85">
+    <path d="M98 205l5-10 9 3 6-8-6-9 8-6 9 6 8-6-3-9 10-5 2 10h10l2-10 10 5-3 9 8 6 9-6 8 6-6 9 6 8 9-3 5 10-9 5v10l9 5-5 10-9-3-6 8 6 9-8 6-9-6-8 6 3 9-10 5-2-10h-10l-2 10-10-5 3-9-8-6-9 6-8-6 6-9-6-8-9 3-5-10 9-5v-10z" transform="translate(362 66) scale(0.38)" />
+    <circle cx="420" cy="153" r="6" fill="#FFFFFF" />
+    <path d="M98 205l5-10 9 3 6-8-6-9 8-6 9 6 8-6-3-9 10-5 2 10h10l2-10 10 5-3 9 8 6 9-6 8 6-6 9 6 8 9-3 5 10-9 5v10l9 5-5 10-9-3-6 8 6 9-8 6-9-6-8 6 3 9-10 5-2-10h-10l-2 10-10-5 3-9-8-6-9 6-8-6 6-9-6-8-9 3-5-10 9-5v-10z" transform="translate(379 118) scale(0.26)" />
+    <circle cx="419" cy="179" r="4" fill="#FFFFFF" />
+  </g>
+
+  <!-- Small checkbox with checkmark at top-right -->
+  <rect x="378" y="84" width="36" height="36" rx="7" fill="#FFFFFF" stroke="#7EB8DA" stroke-width="4" />
+  <path d="M387 102l6 6 13-14" stroke="#0284C7" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Top document frame outline with curled corner -->
   <path
-    d="M108.8 185.6L169 245.8L288 125.4"
-    stroke="url(#hsn-accent-grad)"
-    stroke-width="33"
+    d="M142 224V112C142 93.2223 157.222 78 176 78H314L368 132V256"
+    stroke="url(#tealCyan)"
+    stroke-width="18"
     stroke-linecap="round"
     stroke-linejoin="round"
   />
+  <!-- Folded corner curl -->
   <path
-    d="M233 125.4H291.8V184.3"
-    stroke="#FFFFFF"
-    stroke-width="31"
-    stroke-linecap="round"
+    d="M312 78V116C312 127.046 320.954 136 332 136H368L312 78Z"
+    fill="url(#flapGrad)"
+    stroke="#0369A1"
+    stroke-width="3"
     stroke-linejoin="round"
   />
 
-  <!-- Crisp geometric HSN monogram -->
+  <!-- HSN monogram inside upper document frame -->
   <text
-    x="256"
-    y="412"
+    x="252"
+    y="214"
+    text-anchor="middle"
+    fill="url(#hsnGrad)"
+    font-family="Noto Sans, Plus Jakarta Sans, Arial, sans-serif"
+    font-size="88"
+    font-weight="900"
+    letter-spacing="1"
+  >HSN</text>
+
+  <!-- Lower solid deep-blue document half -->
+  <path
+    d="M138 292H368V404C368 422.778 352.778 438 334 438H172C153.222 438 138 422.778 138 404V292Z"
+    fill="url(#baseDocGrad)"
+  />
+
+  <!-- Dynamic curved swoosh arrow wrapping left to right -->
+  <path
+    d="M146 392C96 374 88 326 112 292C136 258 205 248 286 248H374V222L432 272L374 322V298H278C204 298 158 310 146 338C138 356 140 374 146 392Z"
+    fill="url(#swooshGrad)"
+  />
+
+  <!-- Crisp bold white PDF lettering across the arrow/banner -->
+  <text
+    x="252"
+    y="354"
     text-anchor="middle"
     fill="#FFFFFF"
-    font-family="Plus Jakarta Sans, Inter, DejaVu Sans, Arial, sans-serif"
-    font-size="146"
-    font-weight="800"
-    letter-spacing="10"
-  >HSN</text>
+    font-family="Noto Sans, Plus Jakarta Sans, Arial, sans-serif"
+    font-size="108"
+    font-weight="900"
+    letter-spacing="2"
+  >PDF</text>
+
+  <!-- Subtitle inside blue base -->
+  <text
+    x="255"
+    y="409"
+    text-anchor="middle"
+    fill="#E0F2FE"
+    font-family="Noto Sans, Plus Jakarta Sans, Arial, sans-serif"
+    font-size="27"
+    font-weight="700"
+    letter-spacing="0.4"
+  >Work Konverter</text>
 </svg>

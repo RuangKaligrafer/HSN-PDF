@@ -9,7 +9,14 @@ import {
   where,
 } from 'firebase/firestore';
 import { ALL_FEATURE_KEYS } from '../config/plans';
-import { auth, db, googleBasicProvider, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  auth,
+  db,
+  formatFirebaseAuthError,
+  googleBasicProvider,
+  logFirestoreListenerError,
+  OperationType,
+} from '../lib/firebase';
 import {
   ActivationRequestDoc,
   activateFreeAdPlan,
@@ -65,7 +72,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAccountLoading(true);
       try {
         const ensured = await ensureUserAccount(user);
-        setAccount(ensured);
+        setAccount((prev) => {
+          if (
+            prev &&
+            prev.uid === ensured.uid &&
+            prev.accountStatus === 'active' &&
+            ensured.accountStatus !== 'active'
+          ) {
+            return prev;
+          }
+          return ensured;
+        });
       } catch (err) {
         console.error('Failed to ensure user account:', err);
       } finally {
@@ -116,7 +133,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAccountLoading(false);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, path);
+        setAccountLoading(false);
+        logFirestoreListenerError(error, OperationType.GET, path);
       }
     );
 
@@ -141,11 +159,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       (snap) => {
         const items = snap.docs
           .map((d) => d.data() as ActivationRequestDoc)
-          .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+          .sort((a, b) => {
+            const bt = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+            const at = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+            return bt - at;
+          });
         setUserRequests(items);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        logFirestoreListenerError(error, OperationType.LIST, path);
       }
     );
 
@@ -172,11 +194,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       (snap) => {
         const items = snap.docs
           .map((d) => d.data() as AdminNotificationDoc)
-          .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+          .sort((a, b) => {
+            const bt = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+            const at = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+            return bt - at;
+          });
         setUnreadAdminNotifications(items);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        logFirestoreListenerError(error, OperationType.LIST, path);
       }
     );
 
@@ -184,23 +210,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [authReady, uid, isAdmin]);
 
   const signInWithGoogle = useCallback(async () => {
-    const result = await signInWithPopup(auth, googleBasicProvider);
-    return result.user;
+    try {
+      const result = await signInWithPopup(auth, googleBasicProvider);
+      return result.user;
+    } catch (error) {
+      throw new Error(formatFirebaseAuthError(error));
+    }
   }, []);
 
   const activateFreePlan = useCallback(async () => {
-    let targetUser = auth.currentUser ?? firebaseUser;
-    if (!targetUser) {
-      const result = await signInWithPopup(auth, googleBasicProvider);
-      targetUser = result.user;
-      setFirebaseUser(targetUser);
-    }
-    if (!targetUser) return null;
+    try {
+      let targetUser = auth.currentUser ?? firebaseUser;
+      if (!targetUser) {
+        const result = await signInWithPopup(auth, googleBasicProvider);
+        targetUser = result.user;
+        setFirebaseUser(targetUser);
+      }
+      if (!targetUser) return null;
 
-    const updated = await activateFreeAdPlan(targetUser);
-    setAccount(updated);
-    setAccountLoading(false);
-    return updated;
+      const updated = await activateFreeAdPlan(targetUser);
+      setAccount(updated);
+      setAccountLoading(false);
+      return updated;
+    } catch (error) {
+      throw new Error(formatFirebaseAuthError(error));
+    }
   }, [firebaseUser]);
 
   const signOutAccount = useCallback(async () => {

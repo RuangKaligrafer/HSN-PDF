@@ -344,7 +344,7 @@ async function startServer() {
     const proofImageDataUrl =
       typeof body.proofImageDataUrl === 'string' ? body.proofImageDataUrl.trim() : '';
     const requestedFeatures = Array.isArray(body.requestedFeatures)
-      ? body.requestedFeatures.filter((item): item is string => typeof item === 'string').slice(0, 5)
+      ? body.requestedFeatures.filter((item): item is string => typeof item === 'string').slice(0, 7)
       : [];
 
     if (!requestId || !planName || ![29000, 59000, 99000].includes(amountIdr) || !payerName) {

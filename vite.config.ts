@@ -18,8 +18,8 @@ export default defineConfig(() => {
           short_name: 'HSN PDF',
           description:
             'Konverter dan editor PDF modern: gambar ke PDF, kolase, Word ke PDF, edit PDF, serta gabung & pecah PDF langsung di browser.',
-          theme_color: '#1D4ED8',
-          background_color: '#090D16',
+          theme_color: '#0891B2',
+          background_color: '#FFFFFF',
           display: 'standalone',
           display_override: ['fullscreen', 'standalone'],
           orientation: 'any',
@@ -61,6 +61,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: 'index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/__/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

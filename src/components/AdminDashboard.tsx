@@ -31,7 +31,7 @@ import {
   PRICING_PLANS,
 } from '../config/plans';
 import { useAuth } from '../contexts/AuthContext';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, logFirestoreListenerError, OperationType } from '../lib/firebase';
 import {
   ActivationRequestDoc,
   adminApproveAndActivateUser,
@@ -134,16 +134,22 @@ export function AdminDashboard({
     if (!authReady || !firebaseUser || !isAdmin) return;
     setLoading(true);
 
+    const toMs = (val?: { toMillis?: () => number }) =>
+      typeof val?.toMillis === 'function' ? val.toMillis() : 0;
+
     const unsubUsers = onSnapshot(
       query(collection(db, 'users'), limit(100)),
       (snap) => {
         const list = snap.docs
           .map((d) => d.data() as UserAccountDoc)
-          .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+          .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
         setUsers(list);
         setLoading(false);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+      (err) => {
+        setLoading(false);
+        logFirestoreListenerError(err, OperationType.LIST, 'users');
+      }
     );
 
     const unsubRequests = onSnapshot(
@@ -151,10 +157,10 @@ export function AdminDashboard({
       (snap) => {
         const list = snap.docs
           .map((d) => d.data() as ActivationRequestDoc)
-          .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+          .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
         setRequests(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'activationRequests')
+      (err) => logFirestoreListenerError(err, OperationType.LIST, 'activationRequests')
     );
 
     const unsubNotifs = onSnapshot(
@@ -162,10 +168,10 @@ export function AdminDashboard({
       (snap) => {
         const list = snap.docs
           .map((d) => d.data() as AdminNotificationDoc)
-          .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+          .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
         setNotifications(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'adminNotifications')
+      (err) => logFirestoreListenerError(err, OperationType.LIST, 'adminNotifications')
     );
 
     return () => {
@@ -336,35 +342,37 @@ export function AdminDashboard({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col overflow-x-clip">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-sm">
-        <div className="max-w-[1400px] mx-auto h-14 px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-[1400px] mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={onBackToLanding}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
-              Beranda
+              <span className="hidden sm:inline">Beranda</span>
             </button>
-            <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">/</span>
+            <span aria-hidden="true" className="hidden sm:inline text-slate-300 dark:text-slate-700">/</span>
             <div className="flex items-center gap-2 min-w-0">
               <HsnLogo className="w-7 h-7 shrink-0" />
               <span className="text-sm font-bold tracking-tight truncate">
-                Panel Admin HSN PDF
+                <span className="sm:hidden">Admin HSN</span>
+                <span className="hidden sm:inline">Panel Admin HSN PDF</span>
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenWorkspace}
-              className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+              className="px-3 sm:px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
             >
-              Buka Workspace PDF
+              <span className="sm:hidden">Workspace</span>
+              <span className="hidden sm:inline">Buka Workspace PDF</span>
             </button>
             <button
               type="button"
@@ -443,7 +451,7 @@ export function AdminDashboard({
 
         {/* Navigation Tabs + Search */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">
+          <div className="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit max-w-full overflow-x-auto">
             <button
               type="button"
               onClick={() => setTab('requests')}
@@ -506,14 +514,14 @@ export function AdminDashboard({
             )}
 
             {tab !== 'notifications' && (
-              <div className="relative">
+              <div className="relative w-full sm:w-auto">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari nama, email, atau referensi..."
-                  className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs w-64 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
             )}
