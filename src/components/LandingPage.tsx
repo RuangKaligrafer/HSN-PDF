@@ -9,6 +9,7 @@ import {
   FileImage,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   Layers,
   Lock,
   LogIn,
@@ -24,19 +25,23 @@ import {
 } from 'lucide-react';
 import {
   ALL_WORKSPACE_FEATURES,
-  getFeatureLabel,
+  formatIdr,
+  getDiscountedPlanPrice,
   getPlanDisplayName,
   PaidPlanId,
   PLAN_RANK,
   PRICING_PLANS,
+  PromoConfig,
 } from '../config/plans';
 import { useAuth } from '../contexts/AuthContext';
 import { ToastMessage, WorkspaceMode } from '../types/pdf';
 import { AdSenseBanner } from './AdSenseBanner';
 import { HeroVectorStudio } from './HeroVectorStudio';
 import { HsnLogo } from './HsnLogo';
+import { PromoBanner } from './PromoBanner';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ScrollReveal } from './ScrollReveal';
+import { SocialProofPopup } from './SocialProofPopup';
 
 interface LandingPageProps {
   isDark: boolean;
@@ -44,6 +49,8 @@ interface LandingPageProps {
   onEnterWorkspace: (initialMode?: WorkspaceMode, verifiedAccountActive?: boolean) => void;
   onOpenAdminPanel: () => void;
   onOpenCheckout: (planId: PaidPlanId) => void;
+  onOpenPdfPicker?: () => void;
+  promoConfig?: PromoConfig | null;
   onNotify: (type: ToastMessage['type'], text: string) => void;
 }
 
@@ -126,6 +133,8 @@ export function LandingPage({
   onEnterWorkspace,
   onOpenAdminPanel,
   onOpenCheckout,
+  onOpenPdfPicker,
+  promoConfig,
   onNotify,
 }: LandingPageProps) {
   const {
@@ -312,6 +321,8 @@ export function LandingPage({
           </div>
         </div>
       </header>
+
+      <PromoBanner promo={promoConfig} />
 
       {isFreePlanUser && (
         <AdSenseBanner
@@ -551,6 +562,17 @@ export function LandingPage({
                   </>
                 )}
 
+                {onOpenPdfPicker && (
+                  <button
+                    type="button"
+                    onClick={onOpenPdfPicker}
+                    className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <FolderOpen className="w-4 h-4" />
+                    Buka PDF dengan HSN PDF
+                  </button>
+                )}
+
                 <a
                   href="#harga"
                   className="text-sm font-semibold text-slate-700 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap"
@@ -677,6 +699,7 @@ export function LandingPage({
                 const isCurrentPlan = currentPlanRank > 0 && currentPlanRank === planRank;
                 const isLowerOrIncluded = currentPlanRank > planRank;
                 const isUpgradeTarget = currentPlanRank > 0 && planRank > currentPlanRank;
+                const pricing = getDiscountedPlanPrice(plan.priceIdr, promoConfig);
 
                 return (
                   <ScrollReveal key={plan.id} delayMs={idx * 85} className="h-full">
@@ -696,6 +719,10 @@ export function LandingPage({
                             <span className="font-semibold text-emerald-600 dark:text-emerald-400">
                               Paket Aktif Anda
                             </span>
+                          ) : pricing.hasDiscount ? (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 font-bold text-[11px]">
+                              {pricing.badgeText}
+                            </span>
                           ) : plan.recommended ? (
                             <span className="font-semibold text-blue-600 dark:text-blue-400">
                               Paling Populer
@@ -705,13 +732,25 @@ export function LandingPage({
                         <h3 className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
                           {plan.name}
                         </h3>
-                        <div className="mt-4 flex items-baseline gap-2.5">
-                          <span className="text-3xl font-bold font-mono tracking-tight text-slate-900 dark:text-white tabular-nums">
-                            {plan.priceFormatted}
-                          </span>
-                          <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                            Sekali Bayar
-                          </span>
+                        <div className="mt-4 space-y-1">
+                          {pricing.hasDiscount && (
+                            <div className="flex items-center gap-2 text-xs">
+                              <del className="font-mono text-slate-400 dark:text-slate-500 tabular-nums">
+                                {formatIdr(pricing.originalPriceIdr)}
+                              </del>
+                              <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                Harga Promo
+                              </span>
+                            </div>
+                          )}
+                          <div className="flex items-baseline gap-2.5">
+                            <span className="text-3xl font-bold font-mono tracking-tight text-slate-900 dark:text-white tabular-nums">
+                              {formatIdr(pricing.finalPriceIdr)}
+                            </span>
+                            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                              Sekali Bayar
+                            </span>
+                          </div>
                         </div>
                         <p className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                           {plan.billingNote}
@@ -1049,33 +1088,24 @@ export function LandingPage({
                     </button>
                   )}
                 </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCheckout('starter')}
-                    className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-left"
-                  >
-                    Paket Dasar (Rp 29.000 · Sekali Bayar)
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCheckout('pro')}
-                    className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-left"
-                  >
-                    Paket Profesional (Rp 59.000 · Kompres &amp; Scan)
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCheckout('studio')}
-                    className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-left"
-                  >
-                    Paket Studio Lengkap (Rp 99.000 · Semua Modul)
-                  </button>
-                </li>
+                {PRICING_PLANS.map((plan) => {
+                  const pPricing = getDiscountedPlanPrice(plan.priceIdr, promoConfig);
+                  return (
+                    <li key={plan.id}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenCheckout(plan.id)}
+                        className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-left"
+                      >
+                        {plan.name} (
+                        {pPricing.hasDiscount && (
+                          <del className="opacity-60 mr-1">{formatIdr(pPricing.originalPriceIdr)}</del>
+                        )}
+                        {formatIdr(pPricing.finalPriceIdr)} · Sekali Bayar)
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           </div>
@@ -1086,6 +1116,8 @@ export function LandingPage({
           </div>
         </div>
       </footer>
+
+      <SocialProofPopup />
     </div>
   );
 }

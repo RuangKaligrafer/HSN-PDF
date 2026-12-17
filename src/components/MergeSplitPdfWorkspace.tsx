@@ -4,12 +4,10 @@ import {
   ArrowDown,
   ArrowUp,
   CheckSquare,
-  CloudUpload,
   Combine,
   Copy,
   Download,
   Eye,
-  FileArchive,
   FilePlus2,
   FileText,
   GripVertical,
@@ -26,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
+import { WorkspaceExportAction } from '../types/pdf';
 import { createId, isImageFile, readImageFiles } from '../utils/imageLoader';
 import {
   DRIVE_DRAG_MIME,
@@ -64,10 +63,12 @@ import {
 } from '../utils/pdfMergeSplit';
 import { PendingDriveUpload } from './DriveUploadConfirmModal';
 import { MergeImagePageEditorModal } from './MergeImagePageEditorModal';
+import { MobileDockTool, MobileToolDock } from './MobileToolDock';
 
 export type MergeSplitSubMode = 'merge' | 'split';
 
 interface MergeSplitPdfWorkspaceProps {
+  isActive?: boolean;
   subMode: MergeSplitSubMode;
   onSubModeChange: (sub: MergeSplitSubMode) => void;
   driveOpen: boolean;
@@ -76,6 +77,7 @@ interface MergeSplitPdfWorkspaceProps {
   onRequestDriveUpload: (upload: PendingDriveUpload) => void;
   incomingDriveFiles: File[];
   onConsumeDriveFiles: () => void;
+  onRegisterExport?: (action: WorkspaceExportAction | null) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -269,6 +271,7 @@ function transformImagesOnPageRotate90Cw(
 }
 
 export function MergeSplitPdfWorkspace({
+  isActive = true,
   subMode,
   onSubModeChange,
   driveOpen,
@@ -277,8 +280,10 @@ export function MergeSplitPdfWorkspace({
   onRequestDriveUpload,
   incomingDriveFiles,
   onConsumeDriveFiles,
+  onRegisterExport,
   onNotify,
 }: MergeSplitPdfWorkspaceProps) {
+  const [mobileDockTool, setMobileDockTool] = useState<string | null>(null);
   // ===== MERGE STATE =====
   const [mergeDocs, setMergeDocs] = useState<MergePdfSourceDoc[]>([]);
   const [mergePageItems, setMergePageItems] = useState<MergePdfPageItem[]>([]);
@@ -1315,6 +1320,52 @@ export function MergeSplitPdfWorkspace({
     }
   };
 
+  const downloadActionRef = useRef<() => void>(() => {});
+  downloadActionRef.current = () => {
+    if (subMode === 'merge') void handleDownloadMerged();
+    else void handleDownloadSplitAll();
+  };
+
+  const driveActionRef = useRef<() => void>(() => {});
+  driveActionRef.current = () => {
+    if (subMode === 'merge') handleUploadMergedToDrive();
+    else handleUploadSplitToDrive();
+  };
+
+  const isMergeDisabled =
+    mergeDocs.length === 0 ||
+    activeMergePageCount === 0 ||
+    (mergeView === 'by-file' && mergeFileStats.hasError);
+  const isSplitDisabled =
+    !splitDoc || splitPlan.groups.length === 0 || Boolean(splitPlan.error);
+
+  useEffect(() => {
+    if (!isActive || !onRegisterExport) return;
+    onRegisterExport({
+      label:
+        subMode === 'merge'
+          ? `Gabung (${activeMergePageCount} Hal)`
+          : splitPlan.groups.length > 1
+          ? `Pecah (${splitPlan.groups.length} ZIP)`
+          : `PDF Pecah`,
+      driveTitle: `Folder: ${activeDriveFolder.name}`,
+      disabled: subMode === 'merge' ? isMergeDisabled : isSplitDisabled,
+      busy: processing,
+      onDownload: () => downloadActionRef.current(),
+      onUploadToDrive: () => driveActionRef.current(),
+    });
+  }, [
+    isActive,
+    onRegisterExport,
+    subMode,
+    activeMergePageCount,
+    splitPlan.groups.length,
+    isMergeDisabled,
+    isSplitDisabled,
+    activeDriveFolder.name,
+    processing,
+  ]);
+
   const subModeSwitcher = (
     <div className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0">
       <button
@@ -1346,7 +1397,7 @@ export function MergeSplitPdfWorkspace({
 
   return (
     <div
-      className="flex-1 flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)] lg:h-full lg:min-h-0 lg:overflow-hidden"
+      className="flex-1 flex flex-col lg:flex-row min-h-0 h-full overflow-hidden"
       onDragOver={(e) => {
         if (
           e.dataTransfer.types.includes('Files') ||
@@ -1431,9 +1482,9 @@ export function MergeSplitPdfWorkspace({
       />
 
       {/* MAIN VIEWPORT */}
-      <main className="flex-1 flex flex-col min-w-0 min-h-0 lg:h-full relative canvas-desk-bg">
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden relative canvas-desk-bg">
         {/* Top Toolbar */}
-        <div className="min-h-12 px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-[#111827]/85 backdrop-blur-sm flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="min-h-12 px-3 sm:px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-[#111827]/85 backdrop-blur-sm flex items-center justify-between gap-2 overflow-x-auto shrink-0">
           <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400 min-w-0 flex-wrap">
             {subModeSwitcher}
             {subMode === 'merge' && mergeDocs.length > 0 && (
@@ -1551,6 +1602,24 @@ export function MergeSplitPdfWorkspace({
             )}
           </div>
         </div>
+
+        {processProgress && (
+          <div className="px-4 py-1.5 bg-blue-50/90 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-900 flex items-center gap-3 shrink-0">
+            <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between text-[11px] font-medium text-blue-700 dark:text-blue-300 mb-1">
+                <span className="truncate">{processProgress.label}</span>
+                <span className="font-mono tabular-nums">{processProgress.percent}%</span>
+              </div>
+              <div className="h-1 rounded-full bg-blue-200 dark:bg-blue-900 overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-150"
+                  style={{ width: `${processProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Drag Overlay */}
         {isDraggingOver && (
@@ -2273,8 +2342,8 @@ export function MergeSplitPdfWorkspace({
         )}
       </main>
 
-      {/* RIGHT INSPECTOR SIDEBAR */}
-      <aside className="w-full lg:w-[305px] xl:w-[325px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col min-h-0 lg:h-full lg:overflow-hidden">
+      {/* DESKTOP RIGHT INSPECTOR SIDEBAR */}
+      <aside className="hidden lg:flex w-[305px] xl:w-[325px] shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex-col min-h-0 h-full overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             {subMode === 'merge' ? 'Pengaturan Gabung PDF' : 'Pengaturan Pecah PDF'}
@@ -2723,116 +2792,277 @@ export function MergeSplitPdfWorkspace({
             </>
           )}
         </div>
-
-        {/* Sticky Primary Export Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs shrink-0 sticky bottom-0 z-10">
-          {processProgress && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                <span className="truncate">{processProgress.label}</span>
-                <span className="font-mono tabular-nums">{processProgress.percent}%</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-blue-600 transition-all duration-150"
-                  style={{ width: `${processProgress.percent}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {subMode === 'merge' ? (
-            <>
-              <button
-                type="button"
-                disabled={
-                  processing ||
-                  mergeDocs.length === 0 ||
-                  activeMergePageCount === 0 ||
-                  (mergeView === 'by-file' && mergeFileStats.hasError)
-                }
-                onClick={handleDownloadMerged}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-              >
-                {processing ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Menggabungkan...</span>
-                  </>
-                ) : (
-                  <>
-                    <Layers className="w-4 h-4" />
-                    <span>Gabungkan & Unduh PDF</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                disabled={
-                  processing ||
-                  mergeDocs.length === 0 ||
-                  activeMergePageCount === 0 ||
-                  (mergeView === 'by-file' && mergeFileStats.hasError)
-                }
-                onClick={handleUploadMergedToDrive}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-                title={`Unggah langsung ke ${activeDriveFolder.pathLabel}`}
-              >
-                <CloudUpload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span className="truncate">Unggah ke Drive ({activeDriveFolder.name})</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                disabled={
-                  processing ||
-                  !splitDoc ||
-                  splitPlan.groups.length === 0 ||
-                  Boolean(splitPlan.error)
-                }
-                onClick={handleDownloadSplitAll}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-              >
-                {processing ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Memproses...</span>
-                  </>
-                ) : splitPlan.groups.length > 1 ? (
-                  <>
-                    <FileArchive className="w-4 h-4" />
-                    <span>Unduh {splitPlan.groups.length} PDF (.ZIP)</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-4 h-4" />
-                    <span>Unduh PDF Hasil</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                disabled={
-                  processing ||
-                  !splitDoc ||
-                  splitPlan.groups.length === 0 ||
-                  Boolean(splitPlan.error)
-                }
-                onClick={handleUploadSplitToDrive}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-                title={`Unggah langsung ke ${activeDriveFolder.pathLabel}`}
-              >
-                <CloudUpload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span className="truncate">Unggah ke Drive ({activeDriveFolder.name})</span>
-              </button>
-            </>
-          )}
-        </div>
       </aside>
+
+      {/* MOBILE STICKY BOTTOM EDIT DOCK */}
+      <MobileToolDock
+        activeToolId={mobileDockTool}
+        onSelectTool={setMobileDockTool}
+        tools={
+          subMode === 'merge'
+            ? ([
+                {
+                  id: 'merge-files',
+                  label: 'Tambah & Urutan',
+                  icon: FilePlus2,
+                  badge: mergeDocs.length,
+                  content: (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => mergeFileInputRef.current?.click()}
+                          className="py-2 px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+                        >
+                          + Tambah PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => mergeImageInputRef.current?.click()}
+                          className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                        >
+                          + Tambah Gambar
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCreateBlankMultiImagePage()}
+                        className="w-full py-2 px-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 text-xs font-semibold"
+                      >
+                        + Buat Halaman Multi-Gambar
+                      </button>
+                      {mergeDocs.length > 0 && (
+                        <div className="grid grid-cols-3 gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={sortMergeDocsAlphabetically}
+                            disabled={mergeView !== 'by-file' || mergeDocs.length < 2}
+                            className="py-1.5 px-2 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium disabled:opacity-40"
+                          >
+                            Urut A–Z
+                          </button>
+                          <button
+                            type="button"
+                            onClick={reverseMergeDocs}
+                            disabled={mergeDocs.length < 2 && mergePageItems.length < 2}
+                            className="py-1.5 px-2 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium disabled:opacity-40"
+                          >
+                            Balik Urutan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMergeDocs([]);
+                              setMergePageItems([]);
+                            }}
+                            className="py-1.5 px-2 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-red-600"
+                          >
+                            Kosongkan
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  id: 'merge-paper',
+                  label: 'Ukuran Kertas & Nama',
+                  icon: SlidersHorizontal,
+                  content: (
+                    <div className="space-y-3">
+                      <input
+                        type="text"
+                        value={mergeOutputName}
+                        onChange={(e) => setMergeOutputName(e.target.value)}
+                        placeholder="HSN-Gabungan.pdf"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                      />
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900">
+                        {(
+                          [
+                            { id: 'default', label: 'Default PDF' },
+                            { id: 'uniform', label: 'Seragamkan' },
+                          ] as Array<{ id: MergePageSizeMode; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSizeSettings((s) => ({ ...s, mode: opt.id }))}
+                            className={`py-1.5 rounded text-xs font-medium ${
+                              sizeSettings.mode === opt.id
+                                ? 'bg-white dark:bg-slate-800 shadow-xs'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <select
+                        value={sizeSettings.preset}
+                        onChange={(e) =>
+                          setSizeSettings((s) => ({
+                            ...s,
+                            preset: e.target.value as UniformPagePreset,
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                      >
+                        {UNIFORM_PRESET_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ),
+                },
+              ] satisfies MobileDockTool[])
+            : ([
+                {
+                  id: 'split-strategy',
+                  label: 'Metode Pecah',
+                  icon: Scissors,
+                  badge: splitPlan.groups.length,
+                  content: (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900">
+                        {(
+                          [
+                            { id: 'ranges', label: 'Rentang' },
+                            { id: 'every-n', label: 'Tiap N Hal' },
+                            { id: 'cut-points', label: 'Potong' },
+                          ] as Array<{ id: SplitStrategy; label: string }>
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setSplitStrategy(tab.id)}
+                            className={`py-1.5 rounded text-xs font-medium ${
+                              splitStrategy === tab.id
+                                ? 'bg-white dark:bg-slate-800 shadow-xs'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                      {splitStrategy === 'ranges' && (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setRangeExtractMode('separate-pdfs')}
+                              className={`py-1.5 px-2 rounded-lg border text-xs font-semibold ${
+                                rangeExtractMode === 'separate-pdfs'
+                                  ? 'border-blue-600 bg-blue-50 text-blue-700'
+                                  : 'border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              PDF Terpisah
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRangeExtractMode('single-pdf')}
+                              className={`py-1.5 px-2 rounded-lg border text-xs font-semibold ${
+                                rangeExtractMode === 'single-pdf'
+                                  ? 'border-blue-600 bg-blue-50 text-blue-700'
+                                  : 'border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              1 File Ekstrak
+                            </button>
+                          </div>
+                          <input
+                            type="text"
+                            value={rangeInput}
+                            onChange={(e) => setRangeInput(e.target.value)}
+                            placeholder="Contoh: 1-2, 3-4"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono"
+                          />
+                        </div>
+                      )}
+                      {splitStrategy === 'every-n' && (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={splitDoc ? splitDoc.numPages : 999}
+                            value={everyN}
+                            onChange={(e) => setEveryN(Math.max(1, Number(e.target.value) || 1))}
+                            className="w-24 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                          />
+                          {[1, 2, 3, 5].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => setEveryN(n)}
+                              className={`px-2.5 py-1.5 rounded border text-xs font-mono ${
+                                everyN === n
+                                  ? 'border-blue-600 bg-blue-50 text-blue-700'
+                                  : 'border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {n}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {splitStrategy === 'cut-points' && (
+                        <p className="text-xs text-slate-500">
+                          {cutAfterPages.length === 0
+                            ? 'Ketuk tombol "Potong" pada kartu halaman di kanvas atas.'
+                            : `Diputus setelah halaman: ${cutAfterPages.join(', ')}`}
+                        </p>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  id: 'split-files',
+                  label: 'File & Hasil',
+                  icon: Layers,
+                  badge: splitPlan.groups.length,
+                  content: (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => splitFileInputRef.current?.click()}
+                        className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        {splitDoc ? `Ganti PDF (${splitDoc.fileName})` : 'Pilih File PDF'}
+                      </button>
+                      {splitDoc && splitPlan.groups.length > 0 && !splitPlan.error && (
+                        <div className="space-y-1.5">
+                          {splitPlan.groups.map((grp) => (
+                            <div
+                              key={grp.id}
+                              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium truncate">{grp.fileName}</p>
+                                <p className="text-[10px] font-mono text-slate-500">
+                                  {grp.label} · {grp.pageNumbers.length} hal
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadSingleGroup(grp)}
+                                className="p-1.5 rounded border border-slate-200 dark:border-slate-700"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ),
+                },
+              ] satisfies MobileDockTool[])
+        }
+      />
 
       {/* Interactive Page Image Position Editor Modal */}
       {editorTarget && (

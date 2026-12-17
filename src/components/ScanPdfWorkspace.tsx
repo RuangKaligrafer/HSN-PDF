@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
-  CloudUpload,
+  Check,
   Copy,
-  Download,
+  FileImage,
+  FileText,
   HardDrive,
   ImagePlus,
+  Layers,
   Loader2,
+  Lock,
   PenTool,
   Plus,
   RefreshCw,
@@ -16,11 +19,13 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
   X,
 } from 'lucide-react';
-import { PaperSizeKey } from '../types/pdf';
+import { PaperSizeKey, WorkspaceExportAction } from '../types/pdf';
 import {
+  buildScannedImageExportBlob,
   buildScannedPdfBlob,
   DEFAULT_SCAN_ADJUSTMENTS,
   detectDocumentQuadFromDataUrl,
@@ -30,6 +35,7 @@ import {
   processScannedImage,
   SCAN_FILTER_OPTIONS,
   ScanAdjustments,
+  ScanExportFormat,
   ScanFilterPreset,
   ScannedPageItem,
   ScanSignatureItem,
@@ -43,17 +49,21 @@ import { createId, isImageFile, readImageFiles } from '../utils/imageLoader';
 import { PAPER_SIZES, sanitizeFileName } from '../utils/paperSizes';
 import { triggerBlobDownload } from '../utils/pdfExtractor';
 import { PendingDriveUpload } from './DriveUploadConfirmModal';
+import { MobileDockTool, MobileToolDock } from './MobileToolDock';
 import { ScanCornerCropModal } from './ScanCornerCropModal';
 import { SignaturePadModal } from './SignaturePadModal';
 
 interface ScanPdfWorkspaceProps {
+  isActive?: boolean;
   driveOpen: boolean;
   onToggleDrive: () => void;
   activeDriveFolder: DriveTargetFolder;
   onRequestDriveUpload: (upload: PendingDriveUpload) => void;
+  onRegisterExport?: (action: WorkspaceExportAction | null) => void;
   incomingDriveFiles: File[];
   onConsumeDriveFiles: () => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
+  applyWatermark?: boolean;
 }
 
 type SigDragMode =
@@ -64,6 +74,7 @@ type SigDragMode =
       startClientY: number;
       origX: number;
       origY: number;
+      activated: boolean;
     }
   | {
       kind: 'resize';
@@ -72,20 +83,25 @@ type SigDragMode =
       startClientY: number;
       origW: number;
       origH: number;
+      activated: boolean;
     };
 
 export function ScanPdfWorkspace({
+  isActive = true,
   driveOpen,
   onToggleDrive,
   activeDriveFolder,
   onRequestDriveUpload,
+  onRegisterExport,
   incomingDriveFiles,
   onConsumeDriveFiles,
   onNotify,
+  applyWatermark = false,
 }: ScanPdfWorkspaceProps) {
   const [pages, setPages] = useState<ScannedPageItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fileName, setFileName] = useState('hasil-scan-dokumen');
+  const [exportFormat, setExportFormat] = useState<ScanExportFormat>('pdf');
   const [paperSize, setPaperSize] = useState<Exclude<PaperSizeKey, 'custom'>>('a4');
   const [marginMm, setMarginMm] = useState(6);
 
@@ -95,7 +111,9 @@ export function ScanPdfWorkspace({
   const [croppingId, setCroppingId] = useState<string | null>(null);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [selectedSigId, setSelectedSigId] = useState<string | null>(null);
+  const [lockedSigIds, setLockedSigIds] = useState<Record<string, boolean>>({});
   const [sigDrag, setSigDrag] = useState<SigDragMode | null>(null);
+  const [mobileToolId, setMobileToolId] = useState<string | null>(null);
 
   // Live Camera & Auto Edge Overlay state
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -173,7 +191,6 @@ export function ScanPdfWorkspace({
           setLiveEdgeDetected(res.detected);
 
           if (res.detected) {
-            // Map video coordinates inside object-contain box
             const vRatio = video.videoWidth / video.videoHeight;
             const cRatio = ow / oh;
             let drawW = ow;
@@ -306,7 +323,6 @@ export function ScanPdfWorkspace({
       setSelectedId(item.id);
       setSelectedSigId(null);
       stopCamera();
-      // Immediately open CamScanner 4-point corner verification modal
       setCroppingId(item.id);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal menangkap foto scan.');
@@ -481,8 +497,36 @@ export function ScanPdfWorkspace({
       )
     );
     setSelectedSigId(newSig.id);
+    setLockedSigIds((prev) => ({ ...prev, [newSig.id]: false }));
     setSignatureModalOpen(false);
-    onNotify('success', 'Tanda tangan ditambahkan. Geser atau ubah ukuran langsung di dokumen.');
+    onNotify('success', 'Tanda tangan ditambahkan. Tekan tombol ceklis hijau untuk mengunci posisi.');
+  };
+
+  const handleLockSignature = (sigId: string) => {
+    setLockedSigIds((prev) => ({ ...prev, [sigId]: true }));
+    if (selectedSigId === sigId) setSelectedSigId(null);
+    setSigDrag(null);
+    onNotify('success', 'Posisi dan ukuran tanda tangan dikunci.');
+  };
+
+  const handleToggleAllSignaturesLock = () => {
+    if (!selectedPage || selectedPage.signatures.length === 0) return;
+    const allLocked = selectedPage.signatures.every((s) => lockedSigIds[s.id]);
+    setLockedSigIds((prev) => {
+      const next = { ...prev };
+      for (const s of selectedPage.signatures) {
+        next[s.id] = !allLocked;
+      }
+      return next;
+    });
+    if (!allLocked) {
+      setSelectedSigId(null);
+      setSigDrag(null);
+      onNotify('success', 'Semua tanda tangan di halaman ini dikunci.');
+    } else {
+      setSelectedSigId(selectedPage.signatures[0].id);
+      onNotify('info', 'Kunci tanda tangan dibuka. Anda dapat menggeser atau mengubah ukuran.');
+    }
   };
 
   const handleDeleteSignature = (pageId: string, sigId: string) => {
@@ -493,18 +537,30 @@ export function ScanPdfWorkspace({
           : p
       )
     );
+    setLockedSigIds((prev) => {
+      const next = { ...prev };
+      delete next[sigId];
+      return next;
+    });
     if (selectedSigId === sigId) setSelectedSigId(null);
   };
 
-  // Drag / Resize placed signature directly on active scanned page
+  // Drag / Resize placed signature directly on active scanned page (with 4px jitter threshold)
   useEffect(() => {
     if (!sigDrag || !selectedPage) return;
 
     const onMove = (e: PointerEvent) => {
+      if (lockedSigIds[sigDrag.sigId]) return;
       const box = pagePreviewBoxRef.current;
       if (!box) return;
       const rect = box.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+
+      if (!sigDrag.activated) {
+        const dist = Math.hypot(e.clientX - sigDrag.startClientX, e.clientY - sigDrag.startClientY);
+        if (dist < 4) return;
+        sigDrag.activated = true;
+      }
 
       const dx = (e.clientX - sigDrag.startClientX) / rect.width;
       const dy = (e.clientY - sigDrag.startClientY) / rect.height;
@@ -556,7 +612,7 @@ export function ScanPdfWorkspace({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [sigDrag, selectedPage]);
+  }, [sigDrag, selectedPage, lockedSigIds]);
 
   const handleDuplicatePage = (id: string) => {
     setPages((prev) => {
@@ -585,19 +641,88 @@ export function ScanPdfWorkspace({
     });
   };
 
-  const handleExportPdf = () => {
+  const handleExportResult = useCallback(async () => {
     if (pages.length === 0 || exporting) return;
     setExporting(true);
     try {
-      const res = buildScannedPdfBlob(pages, { fileName, paperSize, marginMm });
+      const res =
+        exportFormat === 'pdf'
+          ? await buildScannedPdfBlob(pages, { fileName, paperSize, marginMm, applyWatermark })
+          : await buildScannedImageExportBlob(pages, { fileName, applyWatermark });
+
       triggerBlobDownload(res.blob, res.fileName);
-      onNotify('success', `PDF hasil scan (${pages.length} halaman) berhasil diunduh.`);
+      onNotify(
+        'success',
+        exportFormat === 'pdf'
+          ? `PDF hasil scan (${pages.length} halaman) berhasil diunduh.`
+          : pages.length > 1
+          ? `ZIP gambar hasil scan (${pages.length} halaman) berhasil diunduh.`
+          : 'Gambar JPEG hasil scan berhasil diunduh.'
+      );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat PDF hasil scan.');
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat file hasil scan.');
     } finally {
       setExporting(false);
     }
-  };
+  }, [applyWatermark, exportFormat, exporting, fileName, marginMm, onNotify, pages, paperSize]);
+
+  const handleRequestDriveUpload = useCallback(() => {
+    if (pages.length === 0) return;
+    const baseName = (fileName || 'hasil-scan-dokumen').replace(/\.(pdf|zip|jpe?g|png)$/i, '');
+    const isPdf = exportFormat === 'pdf';
+    const targetName = isPdf
+      ? sanitizeFileName(baseName, 'pdf')
+      : pages.length > 1
+      ? sanitizeFileName(`${baseName}-gambar`, 'zip')
+      : sanitizeFileName(baseName, 'jpg');
+    const targetMime = isPdf
+      ? 'application/pdf'
+      : pages.length > 1
+      ? 'application/zip'
+      : 'image/jpeg';
+
+    onRequestDriveUpload({
+      defaultFileName: targetName,
+      mimeType: targetMime,
+      description: `${isPdf ? 'PDF' : 'Gambar'} hasil scan (${pages.length} halaman) akan dibuat dan diunggah ke folder Google Drive "${activeDriveFolder.name}".`,
+      buildBlob: async () =>
+        isPdf
+          ? buildScannedPdfBlob(pages, { fileName, paperSize, marginMm, applyWatermark })
+          : buildScannedImageExportBlob(pages, { fileName, applyWatermark }),
+    });
+  }, [
+    activeDriveFolder.name,
+    applyWatermark,
+    exportFormat,
+    fileName,
+    marginMm,
+    onRequestDriveUpload,
+    pages,
+    paperSize,
+  ]);
+
+  const exportFnRef = useRef(handleExportResult);
+  exportFnRef.current = handleExportResult;
+  const driveFnRef = useRef(handleRequestDriveUpload);
+  driveFnRef.current = handleRequestDriveUpload;
+
+  useEffect(() => {
+    if (!isActive || !onRegisterExport) return;
+    const label =
+      exportFormat === 'pdf'
+        ? `PDF Scan (${pages.length} Hal)`
+        : pages.length > 1
+        ? `ZIP Gambar (${pages.length} Hal)`
+        : 'Gambar JPEG';
+    onRegisterExport({
+      label,
+      driveTitle: `Folder: ${activeDriveFolder.name}`,
+      disabled: pages.length === 0,
+      busy: exporting,
+      onDownload: () => exportFnRef.current(),
+      onUploadToDrive: () => driveFnRef.current(),
+    });
+  }, [isActive, onRegisterExport, exportFormat, pages.length, activeDriveFolder.name, exporting]);
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -628,10 +753,331 @@ export function ScanPdfWorkspace({
 
   const croppingPage = pages.find((p) => p.id === croppingId) ?? null;
   const activePageIdx = selectedPage ? pages.findIndex((p) => p.id === selectedPage.id) : -1;
+  const hasSignaturesOnPage = Boolean(selectedPage && selectedPage.signatures.length > 0);
+  const allSigsLockedOnPage = Boolean(
+    hasSignaturesOnPage && selectedPage?.signatures.every((s) => lockedSigIds[s.id])
+  );
+
+  const formatExtLabel =
+    exportFormat === 'pdf' ? '.pdf' : pages.length > 1 ? '.zip' : '.jpg';
+
+  const renderFormatAndPaperControls = () => (
+    <div className="space-y-3.5">
+      <div>
+        <span className="block text-xs font-semibold text-slate-900 dark:text-white mb-1.5">
+          Format Unduhan
+        </span>
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setExportFormat('pdf')}
+            className={`inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+              exportFormat === 'pdf'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>PDF (.pdf)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setExportFormat('image')}
+            className={`inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+              exportFormat === 'image'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <FileImage className="w-3.5 h-3.5" />
+            <span>Gambar (JPG)</span>
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+          {exportFormat === 'pdf'
+            ? 'Semua halaman digabung rapi ke 1 dokumen PDF.'
+            : pages.length > 1
+            ? 'Lebih dari 1 halaman diunduh sebagai arsip ZIP berisi JPEG.'
+            : 'Diekspor langsung menjadi gambar JPEG siap kirim.'}
+        </p>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+          Nama File Hasil
+        </label>
+        <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 overflow-hidden">
+          <input
+            type="text"
+            value={fileName}
+            onChange={(e) => setFileName(e.target.value)}
+            className="flex-1 min-w-0 px-3 py-2 bg-transparent text-xs text-slate-900 dark:text-white focus:outline-none"
+          />
+          <span className="px-2.5 text-xs font-mono text-slate-400">{formatExtLabel}</span>
+        </div>
+      </div>
+
+      {exportFormat === 'pdf' && (
+        <>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Ukuran Kertas PDF
+            </label>
+            <select
+              value={paperSize}
+              onChange={(e) =>
+                setPaperSize(e.target.value as Exclude<PaperSizeKey, 'custom'>)
+              }
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+            >
+              <option value="a4">{PAPER_SIZES.a4.label} ({PAPER_SIZES.a4.subtitle})</option>
+              <option value="f4">{PAPER_SIZES.f4.label} ({PAPER_SIZES.f4.subtitle})</option>
+              <option value="letter">{PAPER_SIZES.letter.label}</option>
+              <option value="legal">{PAPER_SIZES.legal.label}</option>
+              <option value="fit">Sesuai Dimensi Scan</option>
+            </select>
+          </div>
+
+          {paperSize !== 'fit' && (
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-slate-600 dark:text-slate-300">Margin Halaman</span>
+                <span className="font-mono tabular-nums">{marginMm} mm</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={20}
+                value={marginMm}
+                onChange={(e) => setMarginMm(Number(e.target.value))}
+                className="w-full accent-emerald-600"
+              />
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  const renderFilterControls = () =>
+    selectedPage ? (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-900 dark:text-white">
+            Filter Warna Scan
+          </span>
+          {pages.length > 1 && (
+            <button
+              type="button"
+              onClick={() => void applyPresetToAllPages(selectedPage.adjustments.preset)}
+              className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+            >
+              Terapkan ke Semua
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {SCAN_FILTER_OPTIONS.map((opt) => {
+            const active = selectedPage.adjustments.preset === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() =>
+                  void updatePageProcessing(selectedPage.id, {
+                    adjustments: { ...selectedPage.adjustments, preset: opt.id },
+                  })
+                }
+                className={`p-2.5 rounded-xl border text-left transition-colors ${
+                  active
+                    ? 'border-emerald-600 bg-emerald-50/75 dark:bg-emerald-950/35'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                  {opt.label}
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                  {opt.desc}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-slate-600 dark:text-slate-300">Kecerahan</span>
+              <span className="font-mono tabular-nums">
+                {selectedPage.adjustments.brightness}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-40}
+              max={40}
+              value={selectedPage.adjustments.brightness}
+              onChange={(e) =>
+                void updatePageProcessing(selectedPage.id, {
+                  adjustments: {
+                    ...selectedPage.adjustments,
+                    brightness: Number(e.target.value),
+                  },
+                })
+              }
+              className="w-full accent-emerald-600"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-slate-600 dark:text-slate-300">Kontras Teks</span>
+              <span className="font-mono tabular-nums">
+                {selectedPage.adjustments.contrast}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-30}
+              max={60}
+              value={selectedPage.adjustments.contrast}
+              onChange={(e) =>
+                void updatePageProcessing(selectedPage.id, {
+                  adjustments: {
+                    ...selectedPage.adjustments,
+                    contrast: Number(e.target.value),
+                  },
+                })
+              }
+              className="w-full accent-emerald-600"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-slate-600 dark:text-slate-300">Bersihkan Kertas</span>
+              <span className="font-mono tabular-nums">
+                {selectedPage.adjustments.threshold}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={selectedPage.adjustments.threshold}
+              onChange={(e) =>
+                void updatePageProcessing(selectedPage.id, {
+                  adjustments: {
+                    ...selectedPage.adjustments,
+                    threshold: Number(e.target.value),
+                  },
+                })
+              }
+              className="w-full accent-emerald-600"
+            />
+          </div>
+        </div>
+      </div>
+    ) : (
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        Unggah atau pindai halaman dokumen terlebih dahulu untuk mengatur filter.
+      </p>
+    );
+
+  const mobileTools: MobileDockTool[] = [
+    {
+      id: 'format',
+      label: 'Format & Kertas',
+      icon: exportFormat === 'pdf' ? FileText : FileImage,
+      badge: exportFormat.toUpperCase(),
+      content: renderFormatAndPaperControls(),
+    },
+    {
+      id: 'filter',
+      label: 'Filter Scan',
+      icon: SlidersHorizontal,
+      disabled: !selectedPage,
+      content: renderFilterControls(),
+    },
+    {
+      id: 'pages',
+      label: 'Halaman',
+      icon: Layers,
+      badge: pages.length,
+      content: (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {pages.map((p, idx) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setSelectedId(p.id);
+                  setSelectedSigId(null);
+                  setMobileToolId(null);
+                }}
+                className={`w-20 shrink-0 rounded-xl border p-1 bg-slate-950 text-left ${
+                  selectedPage?.id === p.id
+                    ? 'border-emerald-500 ring-2 ring-emerald-500/30'
+                    : 'border-slate-700'
+                }`}
+              >
+                <div className="relative aspect-[3/4] rounded-md overflow-hidden bg-slate-900">
+                  <img src={p.processedDataUrl} alt={p.name} className="w-full h-full object-contain" />
+                  <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-slate-900/85 text-[9px] font-mono text-emerald-400 font-bold">
+                    {idx + 1}
+                  </span>
+                </div>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-20 shrink-0 aspect-[3/4] rounded-xl border border-dashed border-slate-400 dark:border-slate-600 flex flex-col items-center justify-center gap-1 text-slate-500 dark:text-slate-300"
+            >
+              <Plus className="w-4 h-4" />
+              <span className="text-[10px] font-semibold">Tambah</span>
+            </button>
+          </div>
+          {selectedPage && (
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void updatePageProcessing(selectedPage.id, {
+                    rotation: ((selectedPage.rotation + 90) % 360) as 0 | 90 | 180 | 270,
+                  })
+                }
+                className="py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center justify-center gap-1"
+              >
+                <RotateCw className="w-3.5 h-3.5" /> Putar
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDuplicatePage(selectedPage.id)}
+                className="py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center justify-center gap-1"
+              >
+                <Copy className="w-3.5 h-3.5" /> Duplikat
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeletePage(selectedPage.id)}
+                className="py-2 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-xs font-medium flex items-center justify-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Hapus
+              </button>
+            </div>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div
-      className="flex-1 flex flex-col lg:flex-row min-h-0 lg:h-full lg:overflow-hidden overflow-x-hidden"
+      className="flex-1 flex flex-col lg:flex-row min-h-0 h-full overflow-hidden"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragging(true);
@@ -656,42 +1102,40 @@ export function ScanPdfWorkspace({
         }}
       />
 
-      {/* CENTER CAMSCANNER STUDIO */}
-      <main className="flex-1 flex flex-col min-w-0 min-h-0 lg:h-full relative bg-[#0B101B] text-slate-100">
+      {/* CENTER CAMSCANNER STUDIO (Pinned on Mobile) */}
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 h-full relative bg-[#0B101B] text-slate-100 overflow-hidden">
         {/* CamScanner Studio Top Bar */}
-        <div className="min-h-12 px-3 sm:px-4 py-2 border-b border-slate-800/90 bg-[#0E1525] flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5 text-xs min-w-0">
+        <div className="min-h-11 px-3 sm:px-4 py-1.5 border-b border-slate-800/90 bg-[#0E1525] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 text-xs min-w-0">
             <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
               <ScanLine className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-white truncate">CamScan Studio</span>
-                <span className="font-mono tabular-nums text-[11px] text-emerald-400">
-                  {pages.length} Hal
-                </span>
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-white truncate">CamScan Studio</span>
+              <span className="font-mono tabular-nums text-[11px] text-emerald-400 shrink-0">
+                {pages.length} Hal
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               disabled={cameraStarting}
               onClick={() => void startCamera(facingMode)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-bold transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-bold transition-colors"
             >
               <Camera className="w-3.5 h-3.5" />
-              <span>{cameraStarting ? 'Membuka...' : 'Kamera Scan'}</span>
+              <span>{cameraStarting ? 'Membuka...' : 'Kamera'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/90 hover:bg-slate-700 text-slate-100 text-xs font-medium transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/90 hover:bg-slate-700 text-slate-100 text-xs font-medium transition-colors"
             >
               <ImagePlus className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Unggah Foto</span>
+              <span>Foto</span>
             </button>
 
             <button
@@ -721,8 +1165,8 @@ export function ScanPdfWorkspace({
           </div>
         )}
 
-        {/* Viewport */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 flex flex-col gap-4">
+        {/* Viewport (Canvas Locked inside Main Area) */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 flex flex-col gap-3">
           {cameraOpen && (
             <div className="max-w-2xl w-full mx-auto rounded-2xl border border-slate-800 bg-black overflow-hidden shadow-2xl shrink-0">
               <div className="px-4 py-2.5 bg-[#0E1525] border-b border-slate-800 flex items-center justify-between text-xs text-slate-200">
@@ -768,12 +1212,10 @@ export function ScanPdfWorkspace({
                   muted
                   className="w-full h-full object-contain"
                 />
-                {/* Live Automatic Edge Detection Overlay */}
                 <canvas
                   ref={overlayCanvasRef}
                   className="pointer-events-none absolute inset-0 w-full h-full"
                 />
-                {/* CamScanner Viewfinder Corner Reticles */}
                 <div className="pointer-events-none absolute inset-5">
                   <div className="absolute top-0 left-0 w-6 h-6 border-t-2 border-l-2 border-emerald-400/75 rounded-tl-md" />
                   <div className="absolute top-0 right-0 w-6 h-6 border-t-2 border-r-2 border-emerald-400/75 rounded-tr-md" />
@@ -803,23 +1245,23 @@ export function ScanPdfWorkspace({
           )}
 
           {pages.length === 0 && !cameraOpen ? (
-            <div className="flex-1 min-h-[380px] flex items-center justify-center">
-              <div className="w-full max-w-lg rounded-2xl border border-dashed border-slate-700/80 bg-[#111827]/90 p-7 sm:p-10 text-center shadow-xl">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto mb-4">
-                  <ScanSearch className="w-7 h-7" />
+            <div className="flex-1 flex items-center justify-center">
+              <div className="w-full max-w-lg rounded-2xl border border-dashed border-slate-700/80 bg-[#111827]/90 p-6 sm:p-10 text-center shadow-xl">
+                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto mb-3 sm:mb-4">
+                  <ScanSearch className="w-6 h-6 sm:w-7 sm:h-7" />
                 </div>
-                <h1 className="text-lg sm:text-xl font-bold text-white">
+                <h1 className="text-base sm:text-xl font-bold text-white">
                   Scan Dokumen Ala CamScanner
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-md mx-auto leading-relaxed">
-                  Deteksi tepi kertas otomatis seperti Google Drive Scan, atur 4 titik sudut manual dengan kaca pembesar, tambahkan tanda tangan, lalu simpan sebagai PDF bersih.
+                  Deteksi tepi kertas otomatis seperti Google Drive Scan, atur 4 titik sudut manual dengan kaca pembesar, tambahkan tanda tangan terkunci, lalu simpan sebagai PDF atau Gambar.
                 </p>
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
                     disabled={cameraStarting}
                     onClick={() => void startCamera('environment')}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-sm font-bold transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs sm:text-sm font-bold transition-colors"
                   >
                     <Camera className="w-4 h-4" />
                     <span>Mulai Scan Kamera</span>
@@ -827,7 +1269,7 @@ export function ScanPdfWorkspace({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs sm:text-sm font-medium transition-colors"
                   >
                     <Upload className="w-4 h-4 text-emerald-400" />
                     <span>Pilih Foto Dokumen</span>
@@ -836,12 +1278,11 @@ export function ScanPdfWorkspace({
               </div>
             </div>
           ) : pages.length > 0 ? (
-            <div className="max-w-4xl w-full mx-auto flex-1 flex flex-col gap-4 min-h-0">
-              {/* Active Scanned Sheet Stage */}
+            <div className="max-w-4xl w-full mx-auto flex-1 flex flex-col gap-3 min-h-0">
               {selectedPage && (
-                <div className="rounded-2xl border border-slate-800 bg-[#0F1626] overflow-hidden shadow-2xl flex flex-col">
+                <div className="flex-1 min-h-0 rounded-2xl border border-slate-800 bg-[#0F1626] overflow-hidden shadow-2xl flex flex-col">
                   {/* Sheet Status Subheader */}
-                  <div className="px-4 py-2.5 border-b border-slate-800/80 bg-[#131C30] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="px-3.5 py-2 border-b border-slate-800/80 bg-[#131C30] flex items-center justify-between gap-2 text-xs shrink-0">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-mono tabular-nums font-bold shrink-0">
                         Hal {activePageIdx + 1}/{pages.length}
@@ -856,14 +1297,14 @@ export function ScanPdfWorkspace({
                         </span>
                       )}
                     </div>
-                    <span className="font-mono tabular-nums text-[11px] text-slate-400">
-                      {selectedPage.width} × {selectedPage.height} px
+                    <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">
+                      {selectedPage.width} × {selectedPage.height}
                     </span>
                   </div>
 
-                  {/* Document Paper Stage */}
+                  {/* Sticky Document Paper Stage */}
                   <div
-                    className="relative min-h-[300px] sm:min-h-[380px] max-h-[54vh] w-full flex items-center justify-center p-4 sm:p-6 bg-[#070A12]"
+                    className="relative flex-1 min-h-0 w-full flex items-center justify-center p-3 sm:p-5 bg-[#070A12] overflow-hidden"
                     onClick={() => setSelectedSigId(null)}
                   >
                     {processingPage && (
@@ -878,18 +1319,19 @@ export function ScanPdfWorkspace({
                     {/* Exact Image Wrapper so signature % coordinates stay exact */}
                     <div
                       ref={pagePreviewBoxRef}
-                      className="relative inline-block shadow-2xl select-none"
+                      className="relative inline-block shadow-2xl select-none max-h-full"
                     >
                       <img
                         src={selectedPage.processedDataUrl}
                         alt={selectedPage.name}
                         draggable={false}
-                        className="block max-h-[47vh] max-w-full w-auto h-auto rounded-sm bg-white pointer-events-none"
+                        className="block max-h-[42dvh] lg:max-h-[54vh] max-w-full w-auto h-auto rounded-sm bg-white pointer-events-none"
                       />
 
-                      {/* Draggable & Resizable Placed Signatures */}
+                      {/* Draggable / Lockable Placed Signatures */}
                       {selectedPage.signatures.map((sig) => {
-                        const isSigSelected = selectedSigId === sig.id;
+                        const isLocked = Boolean(lockedSigIds[sig.id]);
+                        const isSigSelected = !isLocked && selectedSigId === sig.id;
                         return (
                           <div
                             key={sig.id}
@@ -900,10 +1342,12 @@ export function ScanPdfWorkspace({
                               height: `${sig.height * 100}%`,
                             }}
                             onClick={(e) => {
+                              if (isLocked) return;
                               e.stopPropagation();
                               setSelectedSigId(sig.id);
                             }}
                             onPointerDown={(e) => {
+                              if (isLocked) return;
                               e.preventDefault();
                               e.stopPropagation();
                               setSelectedSigId(sig.id);
@@ -914,12 +1358,15 @@ export function ScanPdfWorkspace({
                                 startClientY: e.clientY,
                                 origX: sig.x,
                                 origY: sig.y,
+                                activated: false,
                               });
                             }}
-                            className={`absolute touch-none cursor-move transition-shadow ${
-                              isSigSelected
-                                ? 'border-2 border-dashed border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500/20'
-                                : 'border border-transparent hover:border-emerald-400/60'
+                            className={`absolute transition-shadow ${
+                              isLocked
+                                ? 'pointer-events-none border border-emerald-500/35'
+                                : isSigSelected
+                                ? 'touch-none cursor-move border-2 border-dashed border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500/20'
+                                : 'touch-none cursor-move border border-transparent hover:border-emerald-400/60'
                             }`}
                           >
                             <img
@@ -929,8 +1376,29 @@ export function ScanPdfWorkspace({
                               className="w-full h-full object-contain pointer-events-none"
                             />
 
+                            {isLocked && (
+                              <span className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs pointer-events-none">
+                                <Lock className="w-2.5 h-2.5" />
+                              </span>
+                            )}
+
                             {isSigSelected && (
                               <>
+                                {/* Green Checkmark Lock Button */}
+                                <button
+                                  type="button"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleLockSignature(sig.id);
+                                  }}
+                                  className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shadow-md ring-2 ring-white"
+                                  title="Kunci posisi & ukuran tanda tangan"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+
+                                {/* Delete Button */}
                                 <button
                                   type="button"
                                   onPointerDown={(e) => e.stopPropagation()}
@@ -938,12 +1406,13 @@ export function ScanPdfWorkspace({
                                     e.stopPropagation();
                                     handleDeleteSignature(selectedPage.id, sig.id);
                                   }}
-                                  className="absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center shadow-md"
+                                  className="absolute -top-3 -right-3 w-6 h-6 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center shadow-md ring-2 ring-white"
                                   title="Hapus tanda tangan"
                                 >
                                   <X className="w-3.5 h-3.5" />
                                 </button>
 
+                                {/* Resize Handle */}
                                 <div
                                   onPointerDown={(e) => {
                                     e.preventDefault();
@@ -955,9 +1424,10 @@ export function ScanPdfWorkspace({
                                       startClientY: e.clientY,
                                       origW: sig.width,
                                       origH: sig.height,
+                                      activated: false,
                                     });
                                   }}
-                                  className="absolute -bottom-2 -right-2 w-5 h-5 rounded-full bg-emerald-500 border-2 border-white shadow-md cursor-nwse-resize touch-none"
+                                  className="absolute -bottom-2.5 -right-2.5 w-6 h-6 rounded-full bg-emerald-500 border-2 border-white shadow-md cursor-nwse-resize touch-none"
                                   title="Tarik untuk ubah ukuran"
                                 />
                               </>
@@ -968,12 +1438,12 @@ export function ScanPdfWorkspace({
                     </div>
                   </div>
 
-                  {/* CamScanner Bottom Action Dock */}
-                  <div className="px-3 py-2.5 border-t border-slate-800/80 bg-[#131C30] flex flex-wrap items-center justify-center gap-2">
+                  {/* CamScanner Quick Action Bar (Horizontally scrollable on narrow mobile screens) */}
+                  <div className="px-3 py-2 border-t border-slate-800/80 bg-[#131C30] flex items-center gap-1.5 overflow-x-auto shrink-0">
                     <button
                       type="button"
                       onClick={() => setCroppingId(selectedPage.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold transition-colors"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold transition-colors"
                     >
                       <ScanSearch className="w-3.5 h-3.5" />
                       <span>Atur Sudut</span>
@@ -982,11 +1452,35 @@ export function ScanPdfWorkspace({
                     <button
                       type="button"
                       onClick={() => setSignatureModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-semibold transition-colors"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-semibold transition-colors"
                     >
                       <PenTool className="w-3.5 h-3.5 text-emerald-400" />
                       <span>Tanda Tangan</span>
                     </button>
+
+                    {hasSignaturesOnPage && (
+                      <button
+                        type="button"
+                        onClick={handleToggleAllSignaturesLock}
+                        className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                          allSigsLockedOnPage
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+                            : 'bg-emerald-600 hover:bg-emerald-700 border-emerald-500 text-white'
+                        }`}
+                      >
+                        {allSigsLockedOnPage ? (
+                          <>
+                            <Unlock className="w-3.5 h-3.5" />
+                            <span>Buka Kunci TTD</span>
+                          </>
+                        ) : (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Kunci TTD</span>
+                          </>
+                        )}
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -995,7 +1489,7 @@ export function ScanPdfWorkspace({
                           rotation: ((selectedPage.rotation + 90) % 360) as 0 | 90 | 180 | 270,
                         })
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors"
                     >
                       <RotateCw className="w-3.5 h-3.5" />
                       <span>Putar</span>
@@ -1004,7 +1498,7 @@ export function ScanPdfWorkspace({
                     <button
                       type="button"
                       onClick={() => handleDuplicatePage(selectedPage.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors"
+                      className="hidden lg:inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       <span>Duplikat</span>
@@ -1013,7 +1507,7 @@ export function ScanPdfWorkspace({
                     <button
                       type="button"
                       onClick={() => handleDeletePage(selectedPage.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 text-xs font-medium transition-colors"
+                      className="hidden lg:inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 text-xs font-medium transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Hapus</span>
@@ -1022,8 +1516,8 @@ export function ScanPdfWorkspace({
                 </div>
               )}
 
-              {/* CamScanner Filmstrip Pages Row */}
-              <div className="flex items-center gap-3 overflow-x-auto pb-1">
+              {/* Desktop CamScanner Filmstrip Pages Row */}
+              <div className="hidden lg:flex items-center gap-3 overflow-x-auto pb-1 shrink-0">
                 {pages.map((p, idx) => (
                   <button
                     key={p.id}
@@ -1032,7 +1526,7 @@ export function ScanPdfWorkspace({
                       setSelectedId(p.id);
                       setSelectedSigId(null);
                     }}
-                    className={`w-24 sm:w-28 shrink-0 rounded-xl border p-1.5 bg-[#111827] text-left transition-all ${
+                    className={`w-24 shrink-0 rounded-xl border p-1.5 bg-[#111827] text-left transition-all ${
                       selectedPage?.id === p.id
                         ? 'border-emerald-500 ring-2 ring-emerald-500/25'
                         : 'border-slate-800 hover:border-slate-600'
@@ -1062,7 +1556,7 @@ export function ScanPdfWorkspace({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-24 sm:w-28 shrink-0 rounded-xl border border-dashed border-slate-700 hover:border-emerald-500/60 bg-[#0F1626] p-2 flex flex-col items-center justify-center gap-1.5 text-slate-400 hover:text-emerald-400 transition-colors self-stretch min-h-[120px]"
+                  className="w-24 shrink-0 rounded-xl border border-dashed border-slate-700 hover:border-emerald-500/60 bg-[#0F1626] p-2 flex flex-col items-center justify-center gap-1.5 text-slate-400 hover:text-emerald-400 transition-colors self-stretch min-h-[108px]"
                 >
                   <Plus className="w-5 h-5" />
                   <span className="text-[11px] font-semibold text-center leading-tight">
@@ -1075,8 +1569,8 @@ export function ScanPdfWorkspace({
         </div>
       </main>
 
-      {/* RIGHT SIDEBAR — Filter & Export */}
-      <aside className="w-full lg:w-80 xl:w-[340px] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col lg:h-full lg:min-h-0 shrink-0">
+      {/* DESKTOP RIGHT SIDEBAR — Filter & Format Settings */}
+      <aside className="hidden lg:flex w-80 xl:w-[340px] border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex-col h-full min-h-0 shrink-0">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 shrink-0">
           <SlidersHorizontal className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -1086,227 +1580,27 @@ export function ScanPdfWorkspace({
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
           {selectedPage && (
-            <div className="space-y-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-900 dark:text-white">
-                  Filter Warna Scan
-                </span>
-                {pages.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => void applyPresetToAllPages(selectedPage.adjustments.preset)}
-                    className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-                  >
-                    Terapkan ke Semua
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {SCAN_FILTER_OPTIONS.map((opt) => {
-                  const active = selectedPage.adjustments.preset === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() =>
-                        void updatePageProcessing(selectedPage.id, {
-                          adjustments: { ...selectedPage.adjustments, preset: opt.id },
-                        })
-                      }
-                      className={`p-2.5 rounded-xl border text-left transition-colors ${
-                        active
-                          ? 'border-emerald-600 bg-emerald-50/75 dark:bg-emerald-950/35'
-                          : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="text-xs font-bold text-slate-900 dark:text-white">
-                        {opt.label}
-                      </div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                        {opt.desc}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="text-slate-600 dark:text-slate-300">Kecerahan</span>
-                    <span className="font-mono tabular-nums">
-                      {selectedPage.adjustments.brightness}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-40}
-                    max={40}
-                    value={selectedPage.adjustments.brightness}
-                    onChange={(e) =>
-                      void updatePageProcessing(selectedPage.id, {
-                        adjustments: {
-                          ...selectedPage.adjustments,
-                          brightness: Number(e.target.value),
-                        },
-                      })
-                    }
-                    className="w-full accent-emerald-600"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="text-slate-600 dark:text-slate-300">Kontras Teks</span>
-                    <span className="font-mono tabular-nums">
-                      {selectedPage.adjustments.contrast}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-30}
-                    max={60}
-                    value={selectedPage.adjustments.contrast}
-                    onChange={(e) =>
-                      void updatePageProcessing(selectedPage.id, {
-                        adjustments: {
-                          ...selectedPage.adjustments,
-                          contrast: Number(e.target.value),
-                        },
-                      })
-                    }
-                    className="w-full accent-emerald-600"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="text-slate-600 dark:text-slate-300">Bersihkan Kertas</span>
-                    <span className="font-mono tabular-nums">
-                      {selectedPage.adjustments.threshold}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={selectedPage.adjustments.threshold}
-                    onChange={(e) =>
-                      void updatePageProcessing(selectedPage.id, {
-                        adjustments: {
-                          ...selectedPage.adjustments,
-                          threshold: Number(e.target.value),
-                        },
-                      })
-                    }
-                    className="w-full accent-emerald-600"
-                  />
-                </div>
-              </div>
+            <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
+              {renderFilterControls()}
             </div>
           )}
 
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Nama File PDF
-              </label>
-              <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 overflow-hidden">
-                <input
-                  type="text"
-                  value={fileName}
-                  onChange={(e) => setFileName(e.target.value)}
-                  className="flex-1 min-w-0 px-3 py-2 bg-transparent text-xs text-slate-900 dark:text-white focus:outline-none"
-                />
-                <span className="px-2.5 text-xs font-mono text-slate-400">.pdf</span>
-              </div>
-            </div>
+          {renderFormatAndPaperControls()}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Ukuran Kertas
-              </label>
-              <select
-                value={paperSize}
-                onChange={(e) =>
-                  setPaperSize(e.target.value as Exclude<PaperSizeKey, 'custom'>)
-                }
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-              >
-                <option value="a4">{PAPER_SIZES.a4.label} ({PAPER_SIZES.a4.subtitle})</option>
-                <option value="f4">{PAPER_SIZES.f4.label} ({PAPER_SIZES.f4.subtitle})</option>
-                <option value="letter">{PAPER_SIZES.letter.label}</option>
-                <option value="legal">{PAPER_SIZES.legal.label}</option>
-                <option value="fit">Sesuai Dimensi Scan</option>
-              </select>
-            </div>
-
-            {paperSize !== 'fit' && (
-              <div>
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="text-slate-600 dark:text-slate-300">Margin Halaman</span>
-                  <span className="font-mono tabular-nums">{marginMm} mm</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={20}
-                  value={marginMm}
-                  onChange={(e) => setMarginMm(Number(e.target.value))}
-                  className="w-full accent-emerald-600"
-                />
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Sticky Primary Export Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs shrink-0 sticky bottom-0 z-10">
-          <button
-            type="button"
-            disabled={pages.length === 0 || exporting}
-            onClick={handleExportPdf}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-          >
-            {exporting ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Menyusun PDF...</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-4 h-4" />
-                <span>Unduh PDF Scan ({pages.length} Hal)</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            disabled={pages.length === 0 || exporting}
-            onClick={() =>
-              onRequestDriveUpload({
-                defaultFileName: sanitizeFileName(fileName || 'hasil-scan-dokumen', 'pdf'),
-                mimeType: 'application/pdf',
-                description: `PDF hasil scan (${pages.length} halaman) akan dibuat dan diunggah ke folder Google Drive "${activeDriveFolder.name}".`,
-                buildBlob: async () => {
-                  const res = buildScannedPdfBlob(pages, { fileName, paperSize, marginMm });
-                  return {
-                    blob: res.blob,
-                    fileName: res.fileName,
-                    mimeType: 'application/pdf',
-                  };
-                },
-              })
-            }
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-          >
-            <CloudUpload className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span className="truncate">Unggah ke Drive ({activeDriveFolder.name})</span>
-          </button>
+          {applyWatermark && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-snug bg-amber-50/70 dark:bg-amber-950/30 p-2.5 rounded-lg border border-amber-200/80 dark:border-amber-900">
+              Versi Gratis menyertakan lencana HSN PDF kecil di sudut kanan bawah hasil ekspor.
+            </p>
+          )}
         </div>
       </aside>
+
+      {/* MOBILE BOTTOM SLIDEABLE TOOL DOCK */}
+      <MobileToolDock
+        tools={mobileTools}
+        activeToolId={mobileToolId}
+        onSelectTool={setMobileToolId}
+      />
 
       {/* 4-Point CamScanner Corner Adjuster Modal */}
       {croppingPage && (

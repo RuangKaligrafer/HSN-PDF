@@ -9,7 +9,7 @@ import {
 import { loadImageElement } from './imageLoader';
 import { getPageDimensionsMm, sanitizeFileName } from './paperSizes';
 import { processImageEffectsToDataUrl } from './pdfEditorEngine';
-import { drawFreeWatermarkOnCanvas } from './watermark';
+import { drawFreeWatermarkOnCanvas, preloadWatermarkIcon } from './watermark';
 
 function getQualityParams(preset: PdfQualityPreset): { dpi: number; jpegQuality: number } {
   switch (preset) {
@@ -107,6 +107,10 @@ export async function buildImagesPdfBlob(
 
   const { dpi, jpegQuality } = getQualityParams(settings.quality);
   const pxPerMm = dpi / 25.4;
+
+  if (applyWatermark) {
+    await preloadWatermarkIcon();
+  }
 
   let pdf: jsPDF | null = null;
 

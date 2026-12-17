@@ -18,14 +18,27 @@ import {
 } from './components/MergeSplitPdfWorkspace';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PdfEditorWorkspace } from './components/PdfEditorWorkspace';
+import { PdfOpenRouterModal } from './components/PdfOpenRouterModal';
 import { PdfToImageWorkspace } from './components/PdfToImageWorkspace';
 import { QrisCheckoutModal } from './components/QrisCheckoutModal';
 import { ScanPdfWorkspace } from './components/ScanPdfWorkspace';
 import { WordPdfWorkspace } from './components/WordPdfWorkspace';
 import { WorkspaceSidebar } from './components/WorkspaceSidebar';
-import { formatIdr, getFeatureLabel, PaidPlanId } from './config/plans';
+import {
+  DEFAULT_PROMO_CONFIG,
+  formatIdr,
+  getFeatureLabel,
+  PaidPlanId,
+  PromoConfig,
+} from './config/plans';
 import { useAuth } from './contexts/AuthContext';
-import { ToastMessage, UploadedImage, WorkspaceMode } from './types/pdf';
+import { subscribePromoConfig } from './services/accountService';
+import {
+  ToastMessage,
+  UploadedImage,
+  WorkspaceExportAction,
+  WorkspaceMode,
+} from './types/pdf';
 import {
   DriveTargetFolder,
   ROOT_DRIVE_FOLDER,
@@ -95,6 +108,19 @@ export default function App() {
   const [incomingScanDriveImages, setIncomingScanDriveImages] = useState<File[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  const [promoConfig, setPromoConfig] = useState<PromoConfig>(DEFAULT_PROMO_CONFIG);
+  const [openedPdfFile, setOpenedPdfFile] = useState<File | null>(null);
+  const [registeredExports, setRegisteredExports] = useState<
+    Partial<Record<string, WorkspaceExportAction | null>>
+  >({});
+
+  const globalPdfInputRef = useRef<HTMLInputElement>(null);
+  const pendingPdfRouteRef = useRef<{
+    file: File;
+    mode: WorkspaceMode;
+    subAction?: 'pdf-to-image' | 'pdf-to-word';
+  } | null>(null);
+
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const notifBaselineReadyRef = useRef(false);
 
@@ -131,6 +157,40 @@ export default function App() {
       return next;
     });
   }, []);
+
+  // Subscribe to live promo / discount config from Firestore
+  useEffect(() => {
+    const unsub = subscribePromoConfig((cfg) => {
+      setPromoConfig(cfg);
+    });
+    return () => unsub();
+  }, []);
+
+  // Handle OS/Android "Buka dengan HSN PDF" via PWA File Handling API (launchQueue)
+  useEffect(() => {
+    const w = window as Window & {
+      launchQueue?: {
+        setConsumer: (
+          consumer: (launchParams: {
+            files?: Array<{ getFile: () => Promise<File> }>;
+          }) => void | Promise<void>
+        ) => void;
+      };
+    };
+    if (!w.launchQueue?.setConsumer) return;
+    w.launchQueue.setConsumer(async (launchParams) => {
+      const handle = launchParams.files?.[0];
+      if (!handle) return;
+      try {
+        const file = await handle.getFile();
+        if (file) {
+          setOpenedPdfFile(file);
+        }
+      } catch {
+        notify('error', 'Gagal membaca file PDF yang dibuka dari perangkat.');
+      }
+    });
+  }, [notify]);
 
   // Enforce Auth & Admin/Activation gates cleanly
   useEffect(() => {
@@ -199,6 +259,112 @@ export default function App() {
     setCheckoutPlanId(planId);
     setCheckoutOpen(true);
   }, []);
+
+  const routePdfToWorkspace = useCallback(
+    (
+      file: File,
+      targetMode: WorkspaceMode,
+      subAction?: 'pdf-to-image' | 'pdf-to-word'
+    ) => {
+      if (!firebaseUser || (!isAdmin && !isActiveUser)) {
+        pendingPdfRouteRef.current = { file, mode: targetMode, subAction };
+        setOpenedPdfFile(null);
+        notify(
+          'info',
+          `File "${file.name}" siap dibuka di ${getFeatureLabel(
+            targetMode
+          )}. Silakan masuk dengan Google dan aktifkan Versi Gratis atau pilih paket.`
+        );
+        return;
+      }
+
+      if (!isFeatureUnlocked(targetMode)) {
+        pendingPdfRouteRef.current = { file, mode: targetMode, subAction };
+        setOpenedPdfFile(null);
+        const targetPlan: PaidPlanId = targetMode === 'pdf-editor' ? 'studio' : 'pro';
+        notify(
+          'info',
+          `Fitur ${getFeatureLabel(targetMode)} tersedia mulai Paket ${
+            targetPlan === 'studio' ? 'Studio Lengkap' : 'Profesional'
+          }.`
+        );
+        handleOpenCheckout(targetPlan);
+        return;
+      }
+
+      if (targetMode === 'pdf-editor') {
+        setIncomingEditorDrivePdf(file);
+      } else if (targetMode === 'word-pdf') {
+        setIncomingWordDriveFile(file);
+      } else if (targetMode === 'image-pdf') {
+        setImagePdfDir('pdf-to-image');
+        setIncomingDrivePdf(file);
+      } else if (targetMode === 'compress-pdf') {
+        setIncomingCompressDrivePdf(file);
+      } else if (targetMode === 'merge-split') {
+        setMergeSplitSubMode('split');
+        setIncomingMergeSplitDriveFiles([file]);
+      }
+
+      setMode(targetMode);
+      setView('workspace');
+      setOpenedPdfFile(null);
+    },
+    [firebaseUser, isAdmin, isActiveUser, isFeatureUnlocked, notify, handleOpenCheckout]
+  );
+
+  // Resume pending PDF open once user signs in or activates plan
+  useEffect(() => {
+    const pending = pendingPdfRouteRef.current;
+    if (!pending) return;
+    if (!firebaseUser || (!isAdmin && !isActiveUser)) return;
+    if (!isFeatureUnlocked(pending.mode)) return;
+    pendingPdfRouteRef.current = null;
+    routePdfToWorkspace(pending.file, pending.mode, pending.subAction);
+  }, [firebaseUser, isAdmin, isActiveUser, isFeatureUnlocked, routePdfToWorkspace]);
+
+  const registerExport = useCallback(
+    (key: string, action: WorkspaceExportAction | null) => {
+      setRegisteredExports((prev) => {
+        if (prev[key] === action) return prev;
+        return { ...prev, [key]: action };
+      });
+    },
+    []
+  );
+
+  const registerImageToPdfExport = useCallback(
+    (action: WorkspaceExportAction | null) => registerExport('image-to-pdf', action),
+    [registerExport]
+  );
+  const registerPdfToImageExport = useCallback(
+    (action: WorkspaceExportAction | null) => registerExport('pdf-to-image', action),
+    [registerExport]
+  );
+  const registerCollageExport = useCallback(
+    (action: WorkspaceExportAction | null) => registerExport('collage-pdf', action),
+    [registerExport]
+  );
+  const registerWordPdfExport = useCallback(
+    (action: WorkspaceExportAction | null) => registerExport('word-pdf', action),
+    [registerExport]
+  );
+  const registerPdfEditorExport = useCallback(
+    (action: WorkspaceExportAction | null) => registerExport('pdf-editor', action),
+    [registerExport]
+  );
+  const registerMergeSplitExport = useCallback(
+    (action: WorkspaceExportAction | null) => registerExport('merge-split', action),
+    [registerExport]
+  );
+  const registerCompressExport = useCallback(
+    (action: WorkspaceExportAction | null) => registerExport('compress-pdf', action),
+    [registerExport]
+  );
+  const registerScanExport = useCallback(
+    (action: WorkspaceExportAction | null) => registerExport('scan-pdf', action),
+    [registerExport]
+  );
 
   const handleEnterWorkspace = useCallback(
     (initialMode?: WorkspaceMode, verifiedAccountActive = false) => {
@@ -551,9 +717,31 @@ export default function App() {
 
   const showAdmin = view === 'admin' && isAdmin;
   const showWorkspace = view === 'workspace' && isActiveUser;
+  const activeExportKey =
+    mode === 'image-pdf'
+      ? imagePdfDir === 'pdf-to-image'
+        ? 'pdf-to-image'
+        : 'image-to-pdf'
+      : mode;
+  const activeExportAction = registeredExports[activeExportKey] ?? null;
 
   return (
     <>
+      {/* Hidden global PDF input for Landing / quick "Buka dengan HSN PDF" trigger */}
+      <input
+        ref={globalPdfInputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        className="hidden"
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          e.target.value = '';
+          if (picked) {
+            setOpenedPdfFile(picked);
+          }
+        }}
+      />
+
       {showAdmin ? (
         <AdminDashboard
           isDark={isDark}
@@ -563,7 +751,7 @@ export default function App() {
           onNotify={notify}
         />
       ) : showWorkspace ? (
-        <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 transition-colors duration-150">
+        <div className="h-[100dvh] overflow-hidden flex flex-col bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 transition-colors duration-150">
           <Header
             mode={mode}
             sidebarCollapsed={sidebarCollapsed}
@@ -575,10 +763,12 @@ export default function App() {
             onOpenAdminPanel={() => setView('admin')}
             onBackToLanding={() => setView('landing')}
             onRequestUpgrade={() => handleOpenCheckout(nextUpgradePlanId)}
-            onSignOut={() => void signOutAccount()}
             isDark={isDark}
             onToggleTheme={() => setIsDark((d) => !d)}
             onNotify={notify}
+            exportAction={activeExportAction}
+            activeDriveFolder={activeDriveFolder}
+            onOpenPdfFile={(file) => setOpenedPdfFile(file)}
           />
 
           {isFreePlanUser && (
@@ -588,7 +778,7 @@ export default function App() {
             />
           )}
 
-          <div className="flex-1 flex flex-col md:flex-row min-h-0 lg:overflow-hidden">
+          <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
             <WorkspaceSidebar
               mode={mode}
               onModeChange={setMode}
@@ -603,6 +793,7 @@ export default function App() {
               onBackToLanding={() => setView('landing')}
               onOpenAdminPanel={() => setView('admin')}
               onRequestUpgrade={() => handleOpenCheckout(nextUpgradePlanId)}
+              onSignOut={() => void signOutAccount()}
               onNotify={notify}
             />
 
@@ -621,17 +812,18 @@ export default function App() {
             <div
               className={
                 mode === 'image-pdf' && imagePdfDir === 'image-to-pdf'
-                  ? 'flex-1 flex flex-col min-w-0 min-h-0 lg:h-full'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden'
                   : 'hidden'
               }
             >
               {isFeatureUnlocked('image-pdf') ? (
                 <ImageToPdfWorkspace
-                  isActive={mode === 'image-pdf' && imagePdfDir === 'image-to-pdf'}
+                  isActive={showWorkspace && mode === 'image-pdf' && imagePdfDir === 'image-to-pdf'}
                   driveOpen={driveOpen}
                   onToggleDrive={() => setDriveOpen((o) => !o)}
                   activeDriveFolder={activeDriveFolder}
                   onRequestDriveUpload={setPendingUpload}
+                  onRegisterExport={registerImageToPdfExport}
                   images={images}
                   setImages={setImages}
                   onSendToCollage={handleSendToCollage}
@@ -648,16 +840,18 @@ export default function App() {
             <div
               className={
                 mode === 'image-pdf' && imagePdfDir === 'pdf-to-image'
-                  ? 'flex-1 flex flex-col min-w-0 min-h-0 lg:h-full'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden'
                   : 'hidden'
               }
             >
               {isFeatureUnlocked('image-pdf') ? (
                 <PdfToImageWorkspace
+                  isActive={showWorkspace && mode === 'image-pdf' && imagePdfDir === 'pdf-to-image'}
                   driveOpen={driveOpen}
                   onToggleDrive={() => setDriveOpen((o) => !o)}
                   activeDriveFolder={activeDriveFolder}
                   onRequestDriveUpload={setPendingUpload}
+                  onRegisterExport={registerPdfToImageExport}
                   incomingDrivePdf={incomingDrivePdf}
                   onConsumeDrivePdf={handleConsumeDrivePdf}
                   onNotify={notify}
@@ -670,14 +864,21 @@ export default function App() {
             </div>
 
             {/* Collage */}
-            <div className={mode === 'collage-pdf' ? 'flex-1 flex flex-col min-w-0 min-h-0 lg:h-full' : 'hidden'}>
+            <div
+              className={
+                mode === 'collage-pdf'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden'
+                  : 'hidden'
+              }
+            >
               {isFeatureUnlocked('collage-pdf') ? (
                 <CollagePdfWorkspace
-                  isActive={mode === 'collage-pdf'}
+                  isActive={showWorkspace && mode === 'collage-pdf'}
                   driveOpen={driveOpen}
                   onToggleDrive={() => setDriveOpen((o) => !o)}
                   activeDriveFolder={activeDriveFolder}
                   onRequestDriveUpload={setPendingUpload}
+                  onRegisterExport={registerCollageExport}
                   incomingImages={incomingCollageImages}
                   onConsumeIncoming={handleConsumeIncoming}
                   incomingDriveFiles={incomingCollageDriveFiles}
@@ -690,13 +891,21 @@ export default function App() {
             </div>
 
             {/* Word <-> PDF */}
-            <div className={mode === 'word-pdf' ? 'flex-1 flex flex-col min-w-0 min-h-0 lg:h-full' : 'hidden'}>
+            <div
+              className={
+                mode === 'word-pdf'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden'
+                  : 'hidden'
+              }
+            >
               {isFeatureUnlocked('word-pdf') ? (
                 <WordPdfWorkspace
+                  isActive={showWorkspace && mode === 'word-pdf'}
                   driveOpen={driveOpen}
                   onToggleDrive={() => setDriveOpen((o) => !o)}
                   activeDriveFolder={activeDriveFolder}
                   onRequestDriveUpload={setPendingUpload}
+                  onRegisterExport={registerWordPdfExport}
                   incomingDriveFile={incomingWordDriveFile}
                   onConsumeDriveFile={handleConsumeWordDriveFile}
                   onNotify={notify}
@@ -708,13 +917,21 @@ export default function App() {
             </div>
 
             {/* PDF Editor */}
-            <div className={mode === 'pdf-editor' ? 'flex-1 flex flex-col min-w-0 min-h-0 lg:h-full' : 'hidden'}>
+            <div
+              className={
+                mode === 'pdf-editor'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden'
+                  : 'hidden'
+              }
+            >
               {isFeatureUnlocked('pdf-editor') ? (
                 <PdfEditorWorkspace
+                  isActive={showWorkspace && mode === 'pdf-editor'}
                   driveOpen={driveOpen}
                   onToggleDrive={() => setDriveOpen((o) => !o)}
                   activeDriveFolder={activeDriveFolder}
                   onRequestDriveUpload={setPendingUpload}
+                  onRegisterExport={registerPdfEditorExport}
                   incomingDrivePdf={incomingEditorDrivePdf}
                   onConsumeDrivePdf={handleConsumeEditorDrivePdf}
                   incomingDriveImages={incomingEditorDriveImages}
@@ -727,15 +944,23 @@ export default function App() {
             </div>
 
             {/* Merge & Split */}
-            <div className={mode === 'merge-split' ? 'flex-1 flex flex-col min-w-0 min-h-0 lg:h-full' : 'hidden'}>
+            <div
+              className={
+                mode === 'merge-split'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden'
+                  : 'hidden'
+              }
+            >
               {isFeatureUnlocked('merge-split') ? (
                 <MergeSplitPdfWorkspace
+                  isActive={showWorkspace && mode === 'merge-split'}
                   subMode={mergeSplitSubMode}
                   onSubModeChange={setMergeSplitSubMode}
                   driveOpen={driveOpen}
                   onToggleDrive={() => setDriveOpen((o) => !o)}
                   activeDriveFolder={activeDriveFolder}
                   onRequestDriveUpload={setPendingUpload}
+                  onRegisterExport={registerMergeSplitExport}
                   incomingDriveFiles={incomingMergeSplitDriveFiles}
                   onConsumeDriveFiles={handleConsumeMergeSplitDriveFiles}
                   onNotify={notify}
@@ -746,13 +971,21 @@ export default function App() {
             </div>
 
             {/* Compress PDF */}
-            <div className={mode === 'compress-pdf' ? 'flex-1 flex flex-col min-w-0 min-h-0 lg:h-full' : 'hidden'}>
+            <div
+              className={
+                mode === 'compress-pdf'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden'
+                  : 'hidden'
+              }
+            >
               {isFeatureUnlocked('compress-pdf') ? (
                 <CompressPdfWorkspace
+                  isActive={showWorkspace && mode === 'compress-pdf'}
                   driveOpen={driveOpen}
                   onToggleDrive={() => setDriveOpen((o) => !o)}
                   activeDriveFolder={activeDriveFolder}
                   onRequestDriveUpload={setPendingUpload}
+                  onRegisterExport={registerCompressExport}
                   incomingDrivePdf={incomingCompressDrivePdf}
                   onConsumeDrivePdf={handleConsumeCompressDrivePdf}
                   onNotify={notify}
@@ -763,16 +996,25 @@ export default function App() {
             </div>
 
             {/* Scan PDF */}
-            <div className={mode === 'scan-pdf' ? 'flex-1 flex flex-col min-w-0 min-h-0 lg:h-full' : 'hidden'}>
+            <div
+              className={
+                mode === 'scan-pdf'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden'
+                  : 'hidden'
+              }
+            >
               {isFeatureUnlocked('scan-pdf') ? (
                 <ScanPdfWorkspace
+                  isActive={showWorkspace && mode === 'scan-pdf'}
                   driveOpen={driveOpen}
                   onToggleDrive={() => setDriveOpen((o) => !o)}
                   activeDriveFolder={activeDriveFolder}
                   onRequestDriveUpload={setPendingUpload}
+                  onRegisterExport={registerScanExport}
                   incomingDriveFiles={incomingScanDriveImages}
                   onConsumeDriveFiles={handleConsumeScanDriveImages}
                   onNotify={notify}
+                  applyWatermark={isFreePlanUser}
                 />
               ) : (
                 renderLockedFallback('scan-pdf')
@@ -799,13 +1041,27 @@ export default function App() {
           onEnterWorkspace={handleEnterWorkspace}
           onOpenAdminPanel={() => setView('admin')}
           onOpenCheckout={handleOpenCheckout}
+          onOpenPdfPicker={() => globalPdfInputRef.current?.click()}
+          promoConfig={promoConfig}
           onNotify={notify}
         />
       )}
 
+      <PdfOpenRouterModal
+        file={openedPdfFile}
+        onClose={() => setOpenedPdfFile(null)}
+        onRouteToWorkspace={(targetMode, subAction) => {
+          if (openedPdfFile) {
+            routePdfToWorkspace(openedPdfFile, targetMode, subAction);
+          }
+        }}
+        isFeatureUnlocked={isFeatureUnlocked}
+      />
+
       <QrisCheckoutModal
         open={checkoutOpen}
         initialPlanId={checkoutPlanId}
+        promoConfig={promoConfig}
         onClose={() => setCheckoutOpen(false)}
         onNotify={notify}
       />

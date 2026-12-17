@@ -4,21 +4,25 @@ import {
   signInWithPopup,
   User,
 } from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../lib/firebase';
 
-export const SCOPES = [
-  'https://www.googleapis.com/auth/drive.readonly',
-  'https://www.googleapis.com/auth/drive',
-];
+// Use non-restricted drive.file scope so external Google accounts aren't blocked by restricted-scope verification.
+// Combined with Google Picker API, users can pick any PDF/Word/Image across their Drive & upload to app/chosen folders.
+export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
 const provider = new GoogleAuthProvider();
 for (const scope of SCOPES) {
   provider.addScope(scope);
 }
+provider.setCustomParameters({
+  prompt: 'consent select_account',
+});
 
 // Track sign-in flow and keep access token strictly in memory (never localStorage/sessionStorage)
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let pickerScriptPromise: Promise<void> | null = null;
 
 export const DRIVE_DRAG_MIME = 'application/x-hsn-drive-file';
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -63,6 +67,112 @@ export const ROOT_DRIVE_FOLDER: DriveTargetFolder = {
   name: 'Drive Saya',
   pathLabel: 'Drive Saya',
 };
+
+interface GooglePickerDocument {
+  id: string;
+  name?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  iconUrl?: string;
+}
+
+interface GooglePickerResponse {
+  action?: string;
+  docs?: GooglePickerDocument[];
+}
+
+interface GooglePickerDocsView {
+  setIncludeFolders: (val: boolean) => GooglePickerDocsView;
+  setSelectFolderEnabled: (val: boolean) => GooglePickerDocsView;
+  setMimeTypes: (mimes: string) => GooglePickerDocsView;
+}
+
+interface GooglePickerBuilder {
+  setDeveloperKey: (key: string) => GooglePickerBuilder;
+  setAppId: (appId: string) => GooglePickerBuilder;
+  setOAuthToken: (token: string) => GooglePickerBuilder;
+  setOrigin: (origin: string) => GooglePickerBuilder;
+  addView: (view: unknown) => GooglePickerBuilder;
+  enableFeature: (feature: string) => GooglePickerBuilder;
+  setTitle: (title: string) => GooglePickerBuilder;
+  setCallback: (cb: (data: GooglePickerResponse) => void) => GooglePickerBuilder;
+  build: () => { setVisible: (visible: boolean) => void };
+}
+
+interface GooglePickerApi {
+  Action: { PICKED: string; CANCEL: string };
+  ViewId: { DOCS: string; DOCS_IMAGES: string; PDFS: string };
+  Feature: { MULTISELECT_ENABLED: string; SUPPORT_DRIVES: string };
+  DocsView: new (viewId?: string) => GooglePickerDocsView;
+  PickerBuilder: new () => GooglePickerBuilder;
+}
+
+interface GapiWindow extends Window {
+  gapi?: {
+    load: (api: string, callback: { callback: () => void; onerror?: () => void }) => void;
+  };
+  google?: {
+    picker?: GooglePickerApi;
+  };
+}
+
+function getCloudProjectNumber(): string {
+  if (firebaseConfig.messagingSenderId) return String(firebaseConfig.messagingSenderId);
+  const parts = String(firebaseConfig.appId || '').split(':');
+  return parts[1] || '';
+}
+
+function loadGooglePickerApi(): Promise<GooglePickerApi> {
+  const win = window as unknown as GapiWindow;
+  if (win.google?.picker) {
+    return Promise.resolve(win.google.picker);
+  }
+
+  if (!pickerScriptPromise) {
+    pickerScriptPromise = new Promise<void>((resolve, reject) => {
+      const existing = document.querySelector<HTMLScriptElement>(
+        'script[src="https://apis.google.com/js/api.js"]'
+      );
+      const initPickerModule = () => {
+        const gapi = (window as unknown as GapiWindow).gapi;
+        if (!gapi) {
+          reject(new Error('Google Picker API tidak tersedia di browser ini.'));
+          return;
+        }
+        gapi.load('picker', {
+          callback: () => resolve(),
+          onerror: () => reject(new Error('Gagal memuat modul Google Picker.')),
+        });
+      };
+
+      if (existing && (window as unknown as GapiWindow).gapi) {
+        initPickerModule();
+        return;
+      }
+
+      const script = existing || document.createElement('script');
+      script.src = 'https://apis.google.com/js/api.js';
+      script.async = true;
+      script.defer = true;
+      script.onload = initPickerModule;
+      script.onerror = () => reject(new Error('Gagal mengunduh script Google Drive Picker.'));
+      if (!existing) {
+        document.head.appendChild(script);
+      }
+    }).catch((err) => {
+      pickerScriptPromise = null;
+      throw err;
+    });
+  }
+
+  return pickerScriptPromise.then(() => {
+    const picker = (window as unknown as GapiWindow).google?.picker;
+    if (!picker) {
+      throw new Error('Google Picker belum siap digunakan.');
+    }
+    return picker;
+  });
+}
 
 export function resolveEffectiveDriveItem(item: DriveFileItem): {
   id: string;
@@ -137,6 +247,104 @@ export const signOutGoogleDrive = async (): Promise<void> => {
 
 export type DriveFileFilter = 'all' | 'images' | 'pdf' | 'word';
 
+function getPickerMimeTypes(filter: DriveFileFilter): string {
+  const images = 'image/png,image/jpeg,image/webp,image/gif,image/bmp';
+  const pdf = 'application/pdf';
+  const word = `${DOCX_MIME},${GOOGLE_DOC_MIME}`;
+  if (filter === 'images') return images;
+  if (filter === 'pdf') return pdf;
+  if (filter === 'word') return word;
+  return `${pdf},${images},${word}`;
+}
+
+export async function openGoogleDrivePicker(params: {
+  token: string;
+  filter: DriveFileFilter;
+}): Promise<DriveFileItem[]> {
+  const { token, filter } = params;
+  const pickerApi = await loadGooglePickerApi();
+  const appId = getCloudProjectNumber();
+
+  return new Promise<DriveFileItem[]>((resolve, reject) => {
+    try {
+      const docsView = new pickerApi.DocsView(pickerApi.ViewId.DOCS);
+      docsView.setIncludeFolders(true);
+      docsView.setSelectFolderEnabled(false);
+      docsView.setMimeTypes(getPickerMimeTypes(filter));
+
+      const builder = new pickerApi.PickerBuilder()
+        .setDeveloperKey(firebaseConfig.apiKey)
+        .setOAuthToken(token)
+        .setOrigin(`${window.location.protocol}//${window.location.host}`)
+        .addView(docsView)
+        .enableFeature(pickerApi.Feature.MULTISELECT_ENABLED)
+        .enableFeature(pickerApi.Feature.SUPPORT_DRIVES)
+        .setTitle('Pilih PDF, Gambar, atau Word dari Google Drive')
+        .setCallback((data: GooglePickerResponse) => {
+          if (data.action === pickerApi.Action.PICKED) {
+            const items: DriveFileItem[] = (data.docs || []).map((doc) => ({
+              id: doc.id,
+              name: doc.name || 'file-drive',
+              mimeType: doc.mimeType || 'application/octet-stream',
+              size: typeof doc.sizeBytes === 'number' ? String(doc.sizeBytes) : undefined,
+            }));
+            resolve(items);
+          } else if (data.action === pickerApi.Action.CANCEL) {
+            resolve([]);
+          }
+        });
+
+      if (appId) {
+        builder.setAppId(appId);
+      }
+
+      const picker = builder.build();
+      picker.setVisible(true);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('Gagal membuka Google Drive Picker.'));
+    }
+  });
+}
+
+export async function createAppDriveFolder(params: {
+  token: string;
+  folderName: string;
+  parentId?: string;
+}): Promise<DriveFileItem> {
+  const { token, folderName, parentId } = params;
+  const metadata: { name: string; mimeType: string; parents?: string[] } = {
+    name: folderName.trim() || 'HSN PDF',
+    mimeType: FOLDER_MIME,
+  };
+  if (parentId) {
+    metadata.parents = [parentId];
+  }
+
+  const res = await fetch(
+    'https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name,mimeType',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(metadata),
+    }
+  );
+
+  if (res.status === 401) {
+    cachedAccessToken = null;
+    throw new Error('AUTH_EXPIRED');
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gagal membuat folder di Drive (${res.status}): ${errText.slice(0, 120)}`);
+  }
+
+  return (await res.json()) as DriveFileItem;
+}
+
 function buildMimeClause(filter: DriveFileFilter, includeFolders: boolean): string {
   const parts: string[] = [];
 
@@ -178,7 +386,6 @@ export async function listSharedDrives(token: string): Promise<SharedDriveItem[]
   }
 
   if (!res.ok) {
-    // Some personal Google accounts without Workspace Shared Drives may return empty or 403
     if (res.status === 403 || res.status === 404) {
       return [];
     }
@@ -205,12 +412,10 @@ export async function listDriveFiles(params: {
   const trimmedSearch = searchQuery?.trim() || '';
 
   if (trimmedSearch) {
-    // Tokenized name search across all folders, images, PDFs, and shortcuts in My Drive, Shared with me, and Shared Drives
     const tokens = trimmedSearch.split(/\s+/).filter(Boolean);
     for (const tok of tokens) {
       clauses.push(`name contains '${escapeDriveQueryValue(tok)}'`);
     }
-    // Always include folders & shortcuts during search so users can find folders and open them!
     clauses.push(buildMimeClause(filter, true));
   } else {
     if (folderId) {
@@ -260,7 +465,6 @@ export async function listDriveFiles(params: {
     }
   );
 
-  // Defensive fallback if Drive rejects orderBy for certain query combinations
   if (res.status === 400) {
     res = await fetch(
       `https://www.googleapis.com/drive/v3/files?${buildParams(false).toString()}`,
@@ -276,6 +480,10 @@ export async function listDriveFiles(params: {
   }
 
   if (!res.ok) {
+    // With drive.file scope, unsupported corpora/folder queries return 403/404 gracefully -> return empty list so user can use Picker
+    if (res.status === 403 || res.status === 404) {
+      return { files: [] };
+    }
     const errText = await res.text().catch(() => '');
     throw new Error(`Gagal memuat daftar Google Drive (${res.status}): ${errText.slice(0, 120)}`);
   }
@@ -283,7 +491,6 @@ export async function listDriveFiles(params: {
   const data = (await res.json()) as { files?: DriveFileItem[]; nextPageToken?: string };
   const rawFiles = data.files || [];
 
-  // Filter out irrelevant shortcuts (e.g., shortcuts pointing to Google Sheets when browsing images/PDFs/Word)
   const filtered = rawFiles.filter((item) => {
     const resolved = resolveEffectiveDriveItem(item);
     if (resolved.isFolder) return true;
@@ -293,7 +500,6 @@ export async function listDriveFiles(params: {
     return resolved.isImage || resolved.isPdf || resolved.isWord;
   });
 
-  // Ensure folders always stay cleanly grouped at the top
   filtered.sort((a, b) => {
     const aFolder = resolveEffectiveDriveItem(a).isFolder ? 0 : 1;
     const bFolder = resolveEffectiveDriveItem(b).isFolder ? 0 : 1;
@@ -335,7 +541,6 @@ export async function downloadDriveFileAsBrowserFile(
   item: DriveFileItem
 ): Promise<File> {
   const resolved = resolveEffectiveDriveItem(item);
-  // Google Docs native files must be exported to .docx instead of alt=media
   const url = resolved.isGoogleDoc
     ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(resolved.id)}/export?mimeType=${encodeURIComponent(DOCX_MIME)}`
     : `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(resolved.id)}?alt=media&supportsAllDrives=true`;
@@ -403,7 +608,7 @@ export async function uploadFileToDriveFolder(params: {
 
   if (res.status === 403) {
     throw new Error(
-      'Izin unggah ke folder ini tidak tersedia. Pastikan Anda memiliki akses Editor atau keluar lalu masuk kembali ke Google Drive.'
+      'Izin unggah ke folder ini tidak tersedia. Buat folder baru lewat panel Drive atau unggah langsung ke Drive Saya.'
     );
   }
 
@@ -415,9 +620,6 @@ export async function uploadFileToDriveFolder(params: {
   return (await res.json()) as { id: string; name: string; webViewLink?: string };
 }
 
-/**
- * Extracts a Google Drive file ID if the user drags a Drive URL directly from another browser tab.
- */
 export function extractDriveFileIdFromUrl(text: string): string | null {
   if (!text) return null;
   const trimmed = text.trim();
@@ -434,9 +636,6 @@ export function extractDriveFileIdFromUrl(text: string): string | null {
   return null;
 }
 
-/**
- * Checks DataTransfer from a drop event for either an internal Drive panel drag or a dragged Drive URL.
- */
 export async function resolveDroppedDriveFiles(
   dataTransfer: DataTransfer
 ): Promise<File[] | null> {

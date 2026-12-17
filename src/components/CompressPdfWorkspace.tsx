@@ -1,17 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckSquare,
-  CloudUpload,
   Download,
   FileDown,
   FileText,
   HardDrive,
+  Layers,
   Loader2,
   Minimize2,
   SlidersHorizontal,
   Square,
   Upload,
 } from 'lucide-react';
+import { WorkspaceExportAction } from '../types/pdf';
 import {
   DRIVE_DRAG_MIME,
   DriveTargetFolder,
@@ -31,24 +32,29 @@ import {
 } from '../utils/pdfExtractor';
 import { generateSamplePdfBuffer } from '../utils/sampleAssets';
 import { PendingDriveUpload } from './DriveUploadConfirmModal';
+import { MobileDockTool, MobileToolDock } from './MobileToolDock';
 
 interface CompressPdfWorkspaceProps {
+  isActive?: boolean;
   driveOpen: boolean;
   onToggleDrive: () => void;
   activeDriveFolder: DriveTargetFolder;
   onRequestDriveUpload: (upload: PendingDriveUpload) => void;
   incomingDrivePdf: File | null;
   onConsumeDrivePdf: () => void;
+  onRegisterExport?: (action: WorkspaceExportAction | null) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
 export function CompressPdfWorkspace({
+  isActive = true,
   driveOpen,
   onToggleDrive,
   activeDriveFolder,
   onRequestDriveUpload,
   incomingDrivePdf,
   onConsumeDrivePdf,
+  onRegisterExport,
   onNotify,
 }: CompressPdfWorkspaceProps) {
   const [loadedPdf, setLoadedPdf] = useState<LoadedPdfDocument | null>(null);
@@ -68,6 +74,7 @@ export function CompressPdfWorkspace({
     label: string;
   } | null>(null);
   const [lastResult, setLastResult] = useState<CompressedPdfResult | null>(null);
+  const [mobileDockTool, setMobileDockTool] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -148,53 +155,112 @@ export function CompressPdfWorkspace({
     ? loadedPdf.pages.filter((p) => p.selected).map((p) => p.pageNumber)
     : [];
 
-  const runCompression = async (downloadImmediately: boolean) => {
-    if (!loadedPdf || compressing) return;
-    if (selectedPageNumbers.length === 0) {
-      onNotify('error', 'Pilih minimal 1 halaman untuk dikompres.');
-      return;
-    }
-
-    setCompressing(true);
-    setCompressProgress({ percent: 5, label: 'Memulai kompresi PDF...' });
-    try {
-      const result = await compressPdfDocument(
-        loadedPdf.doc,
-        selectedPageNumbers,
-        loadedPdf.fileSize,
-        {
-          dpi,
-          jpegQuality,
-          grayscale,
-          fileName: outputName,
-        },
-        (percent, label) => setCompressProgress({ percent, label })
-      );
-      setLastResult(result);
-
-      if (downloadImmediately) {
-        triggerBlobDownload(result.blob, result.fileName);
-        onNotify(
-          'success',
-          result.savedPercent > 0
-            ? `Berhasil mengompres ${result.pageCount} halaman (hemat ${result.savedPercent}%, menjadi ${formatFileSize(result.compressedSize)}).`
-            : `PDF selesai diproses (${formatFileSize(result.compressedSize)}).`
-        );
-      } else {
-        onNotify(
-          'success',
-          result.savedPercent > 0
-            ? `Estimasi hasil: ${formatFileSize(result.compressedSize)} (hemat ${result.savedPercent}%).`
-            : `Ukuran hasil: ${formatFileSize(result.compressedSize)}. Coba turunkan DPI atau kualitas untuk ukuran lebih kecil.`
-        );
+  const runCompression = useCallback(
+    async (downloadImmediately: boolean) => {
+      if (!loadedPdf || compressing) return;
+      if (selectedPageNumbers.length === 0) {
+        onNotify('error', 'Pilih minimal 1 halaman untuk dikompres.');
+        return;
       }
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal mengompres PDF.');
-    } finally {
-      setCompressing(false);
-      setCompressProgress(null);
-    }
-  };
+
+      setCompressing(true);
+      setCompressProgress({ percent: 5, label: 'Memulai kompresi PDF...' });
+      try {
+        const result = await compressPdfDocument(
+          loadedPdf.doc,
+          selectedPageNumbers,
+          loadedPdf.fileSize,
+          {
+            dpi,
+            jpegQuality,
+            grayscale,
+            fileName: outputName,
+          },
+          (percent, label) => setCompressProgress({ percent, label })
+        );
+        setLastResult(result);
+
+        if (downloadImmediately) {
+          triggerBlobDownload(result.blob, result.fileName);
+          onNotify(
+            'success',
+            result.savedPercent > 0
+              ? `Berhasil mengompres ${result.pageCount} halaman (hemat ${result.savedPercent}%, menjadi ${formatFileSize(result.compressedSize)}).`
+              : `PDF selesai diproses (${formatFileSize(result.compressedSize)}).`
+          );
+        } else {
+          onNotify(
+            'success',
+            result.savedPercent > 0
+              ? `Estimasi hasil: ${formatFileSize(result.compressedSize)} (hemat ${result.savedPercent}%).`
+              : `Ukuran hasil: ${formatFileSize(result.compressedSize)}. Coba turunkan DPI atau kualitas untuk ukuran lebih kecil.`
+          );
+        }
+      } catch (err) {
+        onNotify('error', err instanceof Error ? err.message : 'Gagal mengompres PDF.');
+      } finally {
+        setCompressing(false);
+        setCompressProgress(null);
+      }
+    },
+    [compressing, dpi, grayscale, jpegQuality, loadedPdf, onNotify, outputName, selectedPageNumbers]
+  );
+
+  const handleRequestDriveUpload = useCallback(() => {
+    if (!loadedPdf || selectedPageNumbers.length === 0) return;
+    onRequestDriveUpload({
+      defaultFileName: sanitizeFileName(outputName || 'dokumen-kompres', 'pdf'),
+      mimeType: 'application/pdf',
+      description: `PDF hasil kompres (${selectedPageNumbers.length} halaman) akan dibuat dan diunggah ke folder Google Drive "${activeDriveFolder.name}".`,
+      buildBlob: async (onProg) => {
+        const res = await compressPdfDocument(
+          loadedPdf.doc,
+          selectedPageNumbers,
+          loadedPdf.fileSize,
+          { dpi, jpegQuality, grayscale, fileName: outputName },
+          onProg
+        );
+        return {
+          blob: res.blob,
+          fileName: res.fileName,
+          mimeType: 'application/pdf',
+        };
+      },
+    });
+  }, [
+    activeDriveFolder.name,
+    dpi,
+    grayscale,
+    jpegQuality,
+    loadedPdf,
+    onRequestDriveUpload,
+    outputName,
+    selectedPageNumbers,
+  ]);
+
+  const downloadFnRef = useRef(() => runCompression(true));
+  downloadFnRef.current = () => runCompression(true);
+  const driveFnRef = useRef(handleRequestDriveUpload);
+  driveFnRef.current = handleRequestDriveUpload;
+
+  useEffect(() => {
+    if (!isActive || !onRegisterExport) return;
+    onRegisterExport({
+      label: `PDF Kompres (${selectedPageNumbers.length} Hal)`,
+      driveTitle: `Folder: ${activeDriveFolder.name}`,
+      disabled: !loadedPdf || selectedPageNumbers.length === 0,
+      busy: compressing,
+      onDownload: () => downloadFnRef.current(),
+      onUploadToDrive: () => driveFnRef.current(),
+    });
+  }, [
+    isActive,
+    onRegisterExport,
+    loadedPdf,
+    selectedPageNumbers.length,
+    activeDriveFolder.name,
+    compressing,
+  ]);
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -226,9 +292,195 @@ export function CompressPdfWorkspace({
     }
   };
 
+  const renderPresetAndNameControls = () => (
+    <div className="space-y-4">
+      <div>
+        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+          Nama File Output
+        </label>
+        <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 overflow-hidden">
+          <input
+            type="text"
+            value={outputName}
+            onChange={(e) => setOutputName(e.target.value)}
+            className="flex-1 px-3 py-2 bg-transparent text-xs text-slate-900 dark:text-white focus:outline-none"
+          />
+          <span className="px-2.5 text-xs font-mono text-slate-400">.pdf</span>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+          Tingkat Kompresi
+        </span>
+        <div className="space-y-2">
+          {(['light', 'balanced', 'extreme'] as const).map((key) => {
+            const cfg = COMPRESSION_PRESETS[key];
+            const active = preset === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => handleSelectPreset(key)}
+                className={`w-full text-left p-3 rounded-xl border transition-colors ${
+                  active
+                    ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/35'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="text-xs font-bold text-slate-900 dark:text-white">{cfg.label}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {cfg.desc}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderQualityControls = () => (
+    <div className="space-y-4">
+      <div>
+        <div className="flex items-center justify-between text-xs mb-1">
+          <span className="text-slate-600 dark:text-slate-300 font-medium">
+            Resolusi Render (DPI)
+          </span>
+          <span className="font-mono font-semibold tabular-nums">{dpi} DPI</span>
+        </div>
+        <input
+          type="range"
+          min={72}
+          max={220}
+          step={4}
+          value={dpi}
+          onChange={(e) => {
+            setPreset('custom');
+            setDpi(Number(e.target.value));
+            setLastResult(null);
+          }}
+          className="w-full accent-blue-600"
+        />
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between text-xs mb-1">
+          <span className="text-slate-600 dark:text-slate-300 font-medium">Kualitas Gambar</span>
+          <span className="font-mono font-semibold tabular-nums">
+            {Math.round(jpegQuality * 100)}%
+          </span>
+        </div>
+        <input
+          type="range"
+          min={35}
+          max={95}
+          step={5}
+          value={Math.round(jpegQuality * 100)}
+          onChange={(e) => {
+            setPreset('custom');
+            setJpegQuality(Number(e.target.value) / 100);
+            setLastResult(null);
+          }}
+          className="w-full accent-blue-600"
+        />
+      </div>
+
+      <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
+        <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+          Ubah ke Hitam-Putih (Grayscale)
+        </span>
+        <input
+          type="checkbox"
+          checked={grayscale}
+          onChange={(e) => {
+            setGrayscale(e.target.checked);
+            setLastResult(null);
+          }}
+          className="w-4 h-4 rounded accent-blue-600"
+        />
+      </label>
+
+      <button
+        type="button"
+        disabled={!loadedPdf || compressing || selectedPageNumbers.length === 0}
+        onClick={() => void runCompression(false)}
+        className="w-full py-2 px-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100/80 dark:hover:bg-blue-900/40 disabled:opacity-45 text-blue-700 dark:text-blue-300 text-xs font-semibold transition-colors"
+      >
+        Hitung &amp; Uji Ukuran Kompresi
+      </button>
+    </div>
+  );
+
+  const mobileTools: MobileDockTool[] = [
+    {
+      id: 'preset',
+      label: 'Preset & Nama',
+      icon: Minimize2,
+      content: renderPresetAndNameControls(),
+    },
+    {
+      id: 'quality',
+      label: 'Kualitas & DPI',
+      icon: SlidersHorizontal,
+      badge: `${dpi}dpi`,
+      content: renderQualityControls(),
+    },
+    {
+      id: 'pages',
+      label: 'Halaman',
+      icon: Layers,
+      badge: selectedPageNumbers.length,
+      content: (
+        <div className="space-y-3">
+          {loadedPdf ? (
+            <>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {selectedPageNumbers.length} dari {loadedPdf.numPages} halaman ikut dikompres
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => selectAllPages(true)}
+                    className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 font-medium"
+                  >
+                    Semua
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectAllPages(false)}
+                    className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 font-medium"
+                  >
+                    Kosongkan
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+              >
+                Ganti File PDF
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+            >
+              Pilih File PDF
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div
-      className="flex-1 flex flex-col lg:flex-row min-h-0 lg:h-full lg:overflow-hidden"
+      className="flex-1 flex flex-col lg:flex-row min-h-0 h-full overflow-hidden"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragging(true);
@@ -253,12 +505,12 @@ export function CompressPdfWorkspace({
       />
 
       {/* CENTER CANVAS */}
-      <main className="flex-1 flex flex-col min-w-0 min-h-0 lg:h-full relative canvas-desk-bg">
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden relative canvas-desk-bg">
         {/* Top Toolbar */}
-        <div className="min-h-12 px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-[#111827]/85 backdrop-blur-sm flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300 min-w-0">
+        <div className="min-h-12 px-3 sm:px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-[#111827]/85 backdrop-blur-sm flex items-center justify-between gap-2 overflow-x-auto shrink-0">
+          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 min-w-0 shrink-0">
             <Minimize2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="font-semibold text-slate-900 dark:text-white truncate">
+            <span className="font-semibold text-slate-900 dark:text-white truncate max-w-[160px] sm:max-w-xs">
               {loadedPdf ? loadedPdf.fileName : 'Kompres Ukuran PDF'}
             </span>
             {loadedPdf && (
@@ -274,7 +526,7 @@ export function CompressPdfWorkspace({
                 <button
                   type="button"
                   onClick={() => selectAllPages(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700"
+                  className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
                   <CheckSquare className="w-3.5 h-3.5" />
                   Semua
@@ -282,7 +534,7 @@ export function CompressPdfWorkspace({
                 <button
                   type="button"
                   onClick={() => selectAllPages(false)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700"
+                  className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
                   <Square className="w-3.5 h-3.5" />
                   Kosongkan
@@ -293,7 +545,7 @@ export function CompressPdfWorkspace({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  Ganti PDF
+                  <span className="hidden sm:inline">Ganti PDF</span>
                 </button>
               </>
             )}
@@ -308,10 +560,28 @@ export function CompressPdfWorkspace({
               }`}
             >
               <HardDrive className="w-3.5 h-3.5" />
-              <span>Google Drive</span>
+              <span className="hidden sm:inline">Google Drive</span>
             </button>
           </div>
         </div>
+
+        {compressProgress && (
+          <div className="px-4 py-1.5 bg-blue-50/90 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-900 flex items-center gap-3 shrink-0">
+            <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between text-[11px] font-medium text-blue-700 dark:text-blue-300 mb-1">
+                <span className="truncate">{compressProgress.label}</span>
+                <span className="font-mono tabular-nums">{compressProgress.percent}%</span>
+              </div>
+              <div className="h-1 rounded-full bg-blue-200 dark:bg-blue-900 overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-150"
+                  style={{ width: `${compressProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {isDragging && (
           <div className="absolute inset-0 z-20 bg-blue-600/10 backdrop-blur-[2px] border-2 border-dashed border-blue-600 flex items-center justify-center p-6 pointer-events-none">
@@ -461,8 +731,8 @@ export function CompressPdfWorkspace({
         </div>
       </main>
 
-      {/* RIGHT SIDEBAR */}
-      <aside className="w-full lg:w-80 xl:w-[340px] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col lg:h-full lg:min-h-0 shrink-0">
+      {/* DESKTOP RIGHT SIDEBAR */}
+      <aside className="hidden lg:flex w-80 xl:w-[340px] border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex-col h-full min-h-0 shrink-0">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 shrink-0">
           <SlidersHorizontal className="w-4 h-4 text-blue-600 dark:text-blue-400" />
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -471,193 +741,19 @@ export function CompressPdfWorkspace({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Nama File Output
-            </label>
-            <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 overflow-hidden">
-              <input
-                type="text"
-                value={outputName}
-                onChange={(e) => setOutputName(e.target.value)}
-                className="flex-1 px-3 py-2 bg-transparent text-xs text-slate-900 dark:text-white focus:outline-none"
-              />
-              <span className="px-2.5 text-xs font-mono text-slate-400">.pdf</span>
-            </div>
+          {renderPresetAndNameControls()}
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+            {renderQualityControls()}
           </div>
-
-          <div className="space-y-2">
-            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Tingkat Kompresi
-            </span>
-            <div className="space-y-2">
-              {(['light', 'balanced', 'extreme'] as const).map((key) => {
-                const cfg = COMPRESSION_PRESETS[key];
-                const active = preset === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => handleSelectPreset(key)}
-                    className={`w-full text-left p-3 rounded-xl border transition-colors ${
-                      active
-                        ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/35'
-                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      {cfg.label}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {cfg.desc}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1">
-                <span className="text-slate-600 dark:text-slate-300 font-medium">
-                  Resolusi Render (DPI)
-                </span>
-                <span className="font-mono font-semibold tabular-nums">{dpi} DPI</span>
-              </div>
-              <input
-                type="range"
-                min={72}
-                max={220}
-                step={4}
-                value={dpi}
-                onChange={(e) => {
-                  setPreset('custom');
-                  setDpi(Number(e.target.value));
-                  setLastResult(null);
-                }}
-                className="w-full accent-blue-600"
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1">
-                <span className="text-slate-600 dark:text-slate-300 font-medium">
-                  Kualitas Gambar
-                </span>
-                <span className="font-mono font-semibold tabular-nums">
-                  {Math.round(jpegQuality * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={35}
-                max={95}
-                step={5}
-                value={Math.round(jpegQuality * 100)}
-                onChange={(e) => {
-                  setPreset('custom');
-                  setJpegQuality(Number(e.target.value) / 100);
-                  setLastResult(null);
-                }}
-                className="w-full accent-blue-600"
-              />
-            </div>
-
-            <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Ubah ke Hitam-Putih (Grayscale)
-              </span>
-              <input
-                type="checkbox"
-                checked={grayscale}
-                onChange={(e) => {
-                  setGrayscale(e.target.checked);
-                  setLastResult(null);
-                }}
-                className="w-4 h-4 rounded accent-blue-600"
-              />
-            </label>
-          </div>
-
-          <button
-            type="button"
-            disabled={!loadedPdf || compressing || selectedPageNumbers.length === 0}
-            onClick={() => void runCompression(false)}
-            className="w-full py-2 px-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100/80 dark:hover:bg-blue-900/40 disabled:opacity-45 text-blue-700 dark:text-blue-300 text-xs font-semibold transition-colors"
-          >
-            Hitung &amp; Uji Ukuran Kompresi
-          </button>
-        </div>
-
-        {/* Sticky Primary Export Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs shrink-0 sticky bottom-0 z-10">
-          {compressProgress && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                <span className="truncate">{compressProgress.label}</span>
-                <span className="font-mono tabular-nums">{compressProgress.percent}%</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-blue-600 transition-all duration-150"
-                  style={{ width: `${compressProgress.percent}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            disabled={!loadedPdf || compressing || selectedPageNumbers.length === 0}
-            onClick={() => void runCompression(true)}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-          >
-            {compressing ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Mengompres PDF...</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-4 h-4" />
-                <span>Unduh PDF Kompres ({selectedPageNumbers.length} Hal)</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            disabled={!loadedPdf || compressing || selectedPageNumbers.length === 0}
-            onClick={() => {
-              if (!loadedPdf) return;
-              onRequestDriveUpload({
-                defaultFileName: sanitizeFileName(outputName || 'dokumen-kompres', 'pdf'),
-                mimeType: 'application/pdf',
-                description: `PDF hasil kompres (${selectedPageNumbers.length} halaman) akan dibuat dan diunggah ke folder Google Drive "${activeDriveFolder.name}".`,
-                buildBlob: async (onProg) => {
-                  const res = await compressPdfDocument(
-                    loadedPdf.doc,
-                    selectedPageNumbers,
-                    loadedPdf.fileSize,
-                    { dpi, jpegQuality, grayscale, fileName: outputName },
-                    onProg
-                  );
-                  return {
-                    blob: res.blob,
-                    fileName: res.fileName,
-                    mimeType: 'application/pdf',
-                  };
-                },
-              });
-            }}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-          >
-            <CloudUpload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="truncate">Unggah ke Drive ({activeDriveFolder.name})</span>
-          </button>
         </div>
       </aside>
+
+      {/* MOBILE STICKY BOTTOM EDIT DOCK */}
+      <MobileToolDock
+        tools={mobileTools}
+        activeToolId={mobileDockTool}
+        onSelectTool={setMobileDockTool}
+      />
     </div>
   );
 }

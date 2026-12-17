@@ -161,7 +161,7 @@ service cloud.firestore {
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
         && isValidPaidPlanId(data.planId)
         && data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 80
-        && data.amountIdr is int && data.amountIdr in [29000, 59000, 99000]
+        && data.amountIdr is int && data.amountIdr >= 1000 && data.amountIdr <= 99000
         && isValidFeatureList(data.requestedFeatures) && data.requestedFeatures.size() >= 1
         && data.payerName is string && data.payerName.size() >= 1 && data.payerName.size() <= 120
         && data.paymentRef is string && data.paymentRef.size() <= 120
@@ -219,13 +219,25 @@ service cloud.firestore {
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
         && isValidPaidPlanId(data.planId)
         && data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 80
-        && data.amountIdr is int && data.amountIdr in [29000, 59000, 99000]
+        && data.amountIdr is int && data.amountIdr >= 1000 && data.amountIdr <= 99000
         && isValidFeatureList(data.requestedFeatures) && data.requestedFeatures.size() >= 1
         && (!('isUpgrade' in data) || data.isUpgrade is bool)
         && data.targetAdminEmail == 'randybarkah060301@gmail.com'
         && data.read is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPromoConfig(data) {
+      return data.keys().hasAll(['enabled', 'title', 'discountType', 'discountValue', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'title', 'discountType', 'discountValue', 'expiresAtMs', 'updatedAt', 'updatedBy'])
+        && data.enabled is bool
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.discountType in ['percent', 'fixed']
+        && data.discountValue is int && data.discountValue >= 0 && data.discountValue <= 90000
+        && (!('expiresAtMs' in data) || data.expiresAtMs == null || (data.expiresAtMs is int && data.expiresAtMs >= 0))
+        && data.updatedAt is timestamp
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 200));
     }
 
     // ── /users/{userId} ──
@@ -381,6 +393,18 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // ── /appConfig/{configId} ──
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'promo';
+      allow list: if false;
+      allow create, update: if isValidId(configId)
+        && configId == 'promo'
+        && isAdmin()
+        && isValidPromoConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

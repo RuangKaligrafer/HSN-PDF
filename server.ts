@@ -347,8 +347,15 @@ async function startServer() {
       ? body.requestedFeatures.filter((item): item is string => typeof item === 'string').slice(0, 7)
       : [];
 
-    if (!requestId || !planName || ![29000, 59000, 99000].includes(amountIdr) || !payerName) {
-      res.status(400).json({ error: 'Data konfirmasi pembayaran tidak lengkap.' });
+    if (
+      !requestId ||
+      !planName ||
+      !Number.isInteger(amountIdr) ||
+      amountIdr < 1000 ||
+      amountIdr > 99000 ||
+      !payerName
+    ) {
+      res.status(400).json({ error: 'Data konfirmasi pembayaran tidak lengkap atau nominal tidak valid.' });
       return;
     }
 
@@ -384,7 +391,9 @@ async function startServer() {
 
   if (!IS_PROD) {
     const hmrDisabled =
-      process.env.DISABLE_HMR === 'true' || process.env.DISABLE_HMR === '1';
+      process.env.DISABLE_HMR === 'true' ||
+      process.env.DISABLE_HMR === '1' ||
+      process.env.ENABLE_HMR !== 'true';
 
     if (hmrDisabled) {
       app.get('/@vite/client', (_req: Request, res: Response) => {

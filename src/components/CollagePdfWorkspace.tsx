@@ -7,11 +7,10 @@ import {
   AlignVerticalJustifyCenter,
   ArrowDown,
   ArrowUp,
-  CloudUpload,
   Copy,
   Crop,
-  Download,
   Eraser,
+  FileText,
   Grid3X3,
   HardDrive,
   ImagePlus,
@@ -25,6 +24,7 @@ import {
   Plus,
   Redo2,
   RotateCw,
+  SlidersHorizontal,
   Trash2,
   Type,
   Undo2,
@@ -41,6 +41,7 @@ import {
   PaperSizeKey,
   PdfQualityPreset,
   UploadedImage,
+  WorkspaceExportAction,
 } from '../types/pdf';
 import {
   applyPresetToItems,
@@ -66,6 +67,7 @@ import { buildCollagePdfBlob, exportCollageToPdf } from '../utils/pdfGenerator';
 import { generateSampleImages } from '../utils/sampleAssets';
 import { PendingDriveUpload } from './DriveUploadConfirmModal';
 import { ImageCropModal } from './ImageCropModal';
+import { MobileDockTool, MobileToolDock } from './MobileToolDock';
 
 interface CollagePdfWorkspaceProps {
   isActive: boolean;
@@ -77,6 +79,7 @@ interface CollagePdfWorkspaceProps {
   onConsumeIncoming: () => void;
   incomingDriveFiles: File[];
   onConsumeDriveFiles: () => void;
+  onRegisterExport?: (action: WorkspaceExportAction | null) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -132,6 +135,7 @@ export function CollagePdfWorkspace({
   onConsumeIncoming,
   incomingDriveFiles,
   onConsumeDriveFiles,
+  onRegisterExport,
   onNotify,
 }: CollagePdfWorkspaceProps) {
   const [settings, setSettings] = useState<CollageSettings>(DEFAULT_COLLAGE_SETTINGS);
@@ -139,6 +143,7 @@ export function CollagePdfWorkspace({
   const [activePageId, setActivePageId] = useState<string>(() => pages[0].id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'page' | 'element'>('page');
+  const [mobileDockTool, setMobileDockTool] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(100);
   const [showGuides, setShowGuides] = useState<boolean>(true);
   const [magneticSnap, setMagneticSnap] = useState<boolean>(true);
@@ -976,7 +981,9 @@ export function CollagePdfWorkspace({
     }
   };
 
-  const handleExport = async () => {
+  const totalItemsAllPages = pages.reduce((acc, p) => acc + p.items.length, 0);
+
+  const handleExport = useCallback(async () => {
     const totalItems = pages.reduce((sum, p) => sum + p.items.length, 0);
     if (totalItems === 0 || exporting) return;
     setExporting(true);
@@ -994,18 +1001,53 @@ export function CollagePdfWorkspace({
         setProgress(null);
       }, 350);
     }
-  };
+  }, [exporting, onNotify, pages, settings]);
+
+  const handleRequestDriveUpload = useCallback(() => {
+    if (totalItemsAllPages === 0) return;
+    onRequestDriveUpload({
+      defaultFileName: sanitizeFileName(settings.fileName, 'pdf'),
+      mimeType: 'application/pdf',
+      description: `File PDF kolase kustom (${pages.length} halaman) akan dirender dan diunggah langsung ke folder Google Drive yang sedang dibuka.`,
+      buildBlob: async (onProg) => {
+        const res = await buildCollagePdfBlob(pages, settings, onProg);
+        return { ...res, mimeType: 'application/pdf' };
+      },
+    });
+  }, [onRequestDriveUpload, pages, settings, totalItemsAllPages]);
+
+  const exportFnRef = useRef(handleExport);
+  exportFnRef.current = handleExport;
+  const driveFnRef = useRef(handleRequestDriveUpload);
+  driveFnRef.current = handleRequestDriveUpload;
+
+  useEffect(() => {
+    if (!isActive || !onRegisterExport) return;
+    onRegisterExport({
+      label: `PDF Kolase (${pages.length} Hal)`,
+      driveTitle: `Folder: ${activeDriveFolder.name}`,
+      disabled: totalItemsAllPages === 0,
+      busy: exporting,
+      onDownload: () => exportFnRef.current(),
+      onUploadToDrive: () => driveFnRef.current(),
+    });
+  }, [
+    isActive,
+    onRegisterExport,
+    pages.length,
+    totalItemsAllPages,
+    activeDriveFolder.name,
+    exporting,
+  ]);
 
   const sortedLayers = useMemo(
     () => [...activePage.items].sort((a, b) => b.zIndex - a.zIndex),
     [activePage.items]
   );
 
-  const totalItemsAllPages = pages.reduce((acc, p) => acc + p.items.length, 0);
-
   return (
     <div
-      className="flex-1 flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)] lg:h-full lg:min-h-0 lg:overflow-hidden"
+      className="flex-1 flex flex-col lg:flex-row min-h-0 h-full overflow-hidden"
       onDragOver={(e) => {
         if (
           e.dataTransfer.types.includes('Files') ||
@@ -1075,8 +1117,8 @@ export function CollagePdfWorkspace({
         }}
       />
 
-      {/* LEFT SIDEBAR: Add Media, Presets, and Layers */}
-      <aside className="w-full lg:w-[290px] xl:w-[305px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col min-h-0 lg:h-full lg:overflow-hidden">
+      {/* DESKTOP LEFT SIDEBAR: Add Media, Presets, and Layers */}
+      <aside className="hidden lg:flex w-[290px] xl:w-[305px] shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex-col min-h-0 h-full overflow-hidden">
         {/* Add Actions */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
           <div className="flex items-center justify-between">
@@ -1266,7 +1308,7 @@ export function CollagePdfWorkspace({
       </aside>
 
       {/* CENTER: Interactive Drag & Resize Canvas */}
-      <main className="flex-1 flex flex-col min-w-0 min-h-0 lg:h-full relative canvas-desk-bg">
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden relative canvas-desk-bg">
         {/* Canvas Toolbar */}
         <div className="h-12 px-3 sm:px-4 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-[#111827]/85 backdrop-blur-sm flex items-center justify-between gap-3 overflow-x-auto shrink-0">
           {/* Page Tabs */}
@@ -1398,6 +1440,24 @@ export function CollagePdfWorkspace({
             </div>
           </div>
         </div>
+
+        {progress && (
+          <div className="px-4 py-1.5 bg-blue-50/90 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-900 flex items-center gap-3 shrink-0">
+            <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between text-[11px] font-medium text-blue-700 dark:text-blue-300 mb-1">
+                <span className="truncate">{progress.label}</span>
+                <span className="font-mono tabular-nums">{progress.percent}%</span>
+              </div>
+              <div className="h-1 rounded-full bg-blue-200 dark:bg-blue-900 overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-150"
+                  style={{ width: `${progress.percent}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* File Drag Overlay */}
         {isDraggingFiles && (
@@ -1720,8 +1780,8 @@ export function CollagePdfWorkspace({
         </div>
       </main>
 
-      {/* RIGHT INSPECTOR: Page & Selected Element Properties */}
-      <aside className="w-full lg:w-[305px] xl:w-[325px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col min-h-0 lg:h-full lg:overflow-hidden">
+      {/* DESKTOP RIGHT INSPECTOR: Page & Selected Element Properties */}
+      <aside className="hidden lg:flex w-[305px] xl:w-[325px] shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex-col min-h-0 h-full overflow-hidden">
         {/* Inspector Segmented Switch */}
         <div className="p-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -2613,65 +2673,356 @@ export function CollagePdfWorkspace({
             </>
           )}
         </div>
-
-        {/* Sticky Primary Export Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs shrink-0 sticky bottom-0 z-10">
-          {progress && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                <span className="truncate">{progress.label}</span>
-                <span className="font-mono tabular-nums">{progress.percent}%</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-blue-600 transition-all duration-150"
-                  style={{ width: `${progress.percent}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            disabled={totalItemsAllPages === 0 || exporting}
-            onClick={handleExport}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-          >
-            {exporting ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Merender PDF...</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-4 h-4" />
-                <span>Unduh PDF Kolase ({pages.length} Hal)</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            disabled={totalItemsAllPages === 0 || exporting}
-            onClick={() =>
-              onRequestDriveUpload({
-                defaultFileName: sanitizeFileName(settings.fileName, 'pdf'),
-                mimeType: 'application/pdf',
-                description: `File PDF kolase kustom (${pages.length} halaman) akan dirender dan diunggah langsung ke folder Google Drive yang sedang dibuka.`,
-                buildBlob: async (onProg) => {
-                  const res = await buildCollagePdfBlob(pages, settings, onProg);
-                  return { ...res, mimeType: 'application/pdf' };
-                },
-              })
-            }
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-            title={`Unggah langsung ke ${activeDriveFolder.pathLabel}`}
-          >
-            <CloudUpload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="truncate">Unggah ke Drive ({activeDriveFolder.name})</span>
-          </button>
-        </div>
       </aside>
+
+      {/* MOBILE STICKY BOTTOM EDIT DOCK */}
+      <MobileToolDock
+        activeToolId={mobileDockTool}
+        onSelectTool={setMobileDockTool}
+        tools={[
+          {
+            id: 'add-layout',
+            label: 'Tambah & Tata Letak',
+            icon: ImagePlus,
+            badge: activePage.items.length,
+            content: (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>+ Gambar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddText}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                  >
+                    <Type className="w-3.5 h-3.5" />
+                    <span>+ Teks</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleDrive}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                >
+                  <HardDrive className="w-3.5 h-3.5" />
+                  <span>{driveOpen ? 'Tutup Google Drive' : 'Ambil dari Google Drive'}</span>
+                </button>
+                <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                    Tata Letak Cepat
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {COLLAGE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleApplyPreset(preset.id)}
+                        className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 text-left"
+                      >
+                        <p className="text-xs font-medium truncate">{preset.label}</p>
+                        <p className="text-[10px] text-slate-500 truncate">{preset.description}</p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ),
+          },
+          {
+            id: 'layers',
+            label: 'Lapisan',
+            icon: Layers,
+            badge: sortedLayers.length,
+            content: (
+              <div className="space-y-2">
+                {sortedLayers.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-slate-400">
+                    Belum ada gambar atau teks di halaman ini.
+                  </p>
+                ) : (
+                  sortedLayers.map((item) => (
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        setSelectedId(item.id);
+                        setMobileDockTool('element');
+                      }}
+                      className={`flex items-center gap-2 p-2 rounded-lg border ${
+                        item.id === selectedId
+                          ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/35'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <span className="text-xs font-medium flex-1 truncate">
+                        {item.type === 'text' ? item.text || 'Teks' : item.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          shiftZIndex(item.id, 'up');
+                        }}
+                        className="p-1 text-slate-500"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          shiftZIndex(item.id, 'down');
+                        }}
+                        className="p-1 text-slate-500"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteItem(item.id);
+                        }}
+                        className="p-1 text-red-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            ),
+          },
+          {
+            id: 'element',
+            label: 'Elemen Terpilih',
+            icon: SlidersHorizontal,
+            badge: selectedItem ? 'Aktif' : undefined,
+            content: !selectedItem ? (
+              <p className="py-4 text-center text-xs text-slate-500">
+                Ketuk gambar atau teks di kanvas atas untuk mengatur posisi, crop, bingkai, atau rotasi.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold truncate">
+                    {selectedItem.type === 'text' ? 'Elemen Teks' : selectedItem.name}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {selectedItem.type === 'image' && (
+                      <button
+                        type="button"
+                        onClick={() => setCroppingItemId(selectedItem.id)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-[11px] font-semibold text-blue-700 dark:text-blue-300"
+                      >
+                        <Crop className="w-3 h-3" /> Crop
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => duplicateItem(selectedItem.id)}
+                      className="p-1.5 rounded border border-slate-200 dark:border-slate-700"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteItem(selectedItem.id)}
+                      className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-red-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedItem({
+                        x: Number(((pageDims.width - selectedItem.width) / 2).toFixed(1)),
+                      })
+                    }
+                    className="py-1.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium"
+                  >
+                    Tengah H
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedItem({
+                        y: Number(((pageDims.height - selectedItem.height) / 2).toFixed(1)),
+                      })
+                    }
+                    className="py-1.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium"
+                  >
+                    Tengah V
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedItem({
+                        x: settings.marginMm,
+                        y: settings.marginMm,
+                        width: Number((pageDims.width - settings.marginMm * 2).toFixed(1)),
+                        height: Number((pageDims.height - settings.marginMm * 2).toFixed(1)),
+                        rotation: 0,
+                      })
+                    }
+                    className="py-1.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium"
+                  >
+                    Penuh
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span>Rotasi ({selectedItem.rotation}°)</span>
+                    <button
+                      type="button"
+                      onClick={() => updateSelectedItem({ rotation: 0 })}
+                      className="text-[11px] text-blue-600"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    value={selectedItem.rotation}
+                    onChange={(e) => updateSelectedItem({ rotation: Number(e.target.value) }, false)}
+                    className="w-full accent-blue-600"
+                  />
+                  <div className="flex items-center justify-between text-xs">
+                    <span>Opasitas ({Math.round(selectedItem.opacity * 100)}%)</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={1}
+                    step={0.05}
+                    value={selectedItem.opacity}
+                    onChange={(e) => updateSelectedItem({ opacity: Number(e.target.value) }, false)}
+                    className="w-full accent-blue-600"
+                  />
+                </div>
+                {selectedItem.type === 'text' && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <textarea
+                      rows={2}
+                      value={selectedItem.text || ''}
+                      onChange={(e) => updateSelectedItem({ text: e.target.value }, false)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={8}
+                        max={96}
+                        value={selectedItem.fontSizePt || 18}
+                        onChange={(e) =>
+                          updateSelectedItem({ fontSizePt: Number(e.target.value) || 18 })
+                        }
+                        className="w-20 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateSelectedItem({ italic: !selectedItem.italic })}
+                        className={`px-2.5 py-1 rounded border text-xs ${
+                          selectedItem.italic
+                            ? 'border-blue-600 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        Miring
+                      </button>
+                      <input
+                        type="color"
+                        value={selectedItem.textColor || '#0f172a'}
+                        onChange={(e) => updateSelectedItem({ textColor: e.target.value }, false)}
+                        className="w-8 h-7 rounded cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ),
+          },
+          {
+            id: 'page-settings',
+            label: 'Halaman & Kertas',
+            icon: FileText,
+            content: (
+              <div className="space-y-3">
+                <input
+                  type="text"
+                  value={settings.fileName}
+                  onChange={(e) => setSettings((s) => ({ ...s, fileName: e.target.value }))}
+                  placeholder="Nama File PDF"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={settings.paperSize}
+                    onChange={(e) =>
+                      setSettings((s) => ({
+                        ...s,
+                        paperSize: e.target.value as Exclude<PaperSizeKey, 'fit'>,
+                      }))
+                    }
+                    className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  >
+                    <option value="a4">A4</option>
+                    <option value="f4">F4</option>
+                    <option value="letter">Letter</option>
+                    <option value="legal">Legal</option>
+                    <option value="a5">A5</option>
+                    <option value="a3">A3</option>
+                  </select>
+                  <select
+                    value={settings.orientation}
+                    onChange={(e) =>
+                      setSettings((s) => ({
+                        ...s,
+                        orientation: e.target.value as 'portrait' | 'landscape',
+                      }))
+                    }
+                    className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  >
+                    <option value="portrait">Potret</option>
+                    <option value="landscape">Lanskap</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {BG_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() =>
+                        commitPages((prev) =>
+                          prev.map((p) =>
+                            p.id === activePage.id ? { ...p, backgroundColor: hex } : p
+                          )
+                        )
+                      }
+                      className={`w-6 h-6 rounded border ${
+                        activePage.backgroundColor.toLowerCase() === hex
+                          ? 'ring-2 ring-blue-600'
+                          : 'border-slate-300'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+            ),
+          },
+        ]}
+      />
 
       {croppingItem && croppingItem.dataUrl && (
         <ImageCropModal

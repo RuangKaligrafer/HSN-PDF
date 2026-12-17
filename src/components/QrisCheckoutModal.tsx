@@ -13,9 +13,12 @@ import {
 } from 'lucide-react';
 import {
   ALL_WORKSPACE_FEATURES,
+  formatIdr,
+  getDiscountedPlanPrice,
   PaidPlanId,
   PLAN_RANK,
   PRICING_PLANS,
+  PromoConfig,
   QRIS_IMAGE_PATH,
   QRIS_MERCHANT,
 } from '../config/plans';
@@ -27,6 +30,7 @@ import { compressReceiptImage } from '../utils/compressReceipt';
 interface QrisCheckoutModalProps {
   open: boolean;
   initialPlanId: PaidPlanId;
+  promoConfig?: PromoConfig | null;
   onClose: () => void;
   onNotify: (type: ToastMessage['type'], text: string) => void;
 }
@@ -34,6 +38,7 @@ interface QrisCheckoutModalProps {
 export function QrisCheckoutModal({
   open,
   initialPlanId,
+  promoConfig,
   onClose,
   onNotify,
 }: QrisCheckoutModalProps) {
@@ -81,6 +86,7 @@ export function QrisCheckoutModal({
   if (!open) return null;
 
   const selectedPlan = PRICING_PLANS.find((p) => p.id === selectedPlanId) ?? PRICING_PLANS[1];
+  const selectedPricing = getDiscountedPlanPrice(selectedPlan.priceIdr, promoConfig);
 
   const handleSelectPlan = (planId: PaidPlanId) => {
     if (isUpgradeMode && PLAN_RANK[planId] <= currentPlanRank) {
@@ -257,7 +263,12 @@ export function QrisCheckoutModal({
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 dark:text-slate-400">Nominal Pembayaran</span>
                 <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                  {selectedPlan.priceFormatted}
+                  {selectedPricing.hasDiscount && (
+                    <del className="text-slate-400 mr-2 font-normal">
+                      {formatIdr(selectedPricing.originalPriceIdr)}
+                    </del>
+                  )}
+                  {formatIdr(selectedPricing.finalPriceIdr)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -297,10 +308,20 @@ export function QrisCheckoutModal({
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Nominal tepat:{' '}
+                  {selectedPricing.hasDiscount && (
+                    <del className="font-mono text-slate-400 mr-1.5 tabular-nums">
+                      {formatIdr(selectedPricing.originalPriceIdr)}
+                    </del>
+                  )}
                   <span className="font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-                    {selectedPlan.priceFormatted}
+                    {formatIdr(selectedPricing.finalPriceIdr)}
                   </span>
                 </p>
+                {selectedPricing.hasDiscount && (
+                  <p className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                    Promo Aktif · {selectedPricing.badgeText}
+                  </p>
+                )}
                 <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
                   Sekali Bayar · Aktif Selamanya (Lifetime)
                 </p>
@@ -327,6 +348,7 @@ export function QrisCheckoutModal({
                   {PRICING_PLANS.map((plan) => {
                     const active = plan.id === selectedPlanId;
                     const disabledByRank = isUpgradeMode && PLAN_RANK[plan.id] <= currentPlanRank;
+                    const planPricing = getDiscountedPlanPrice(plan.priceIdr, promoConfig);
                     return (
                       <button
                         key={plan.id}
@@ -344,8 +366,15 @@ export function QrisCheckoutModal({
                         <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                           {plan.name.replace('Paket ', '')}
                         </div>
-                        <div className="mt-0.5 text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
-                          {plan.priceFormatted}
+                        <div className="mt-0.5 flex flex-wrap items-baseline gap-1">
+                          {planPricing.hasDiscount && (
+                            <del className="text-[10px] font-mono text-slate-400 tabular-nums">
+                              {formatIdr(planPricing.originalPriceIdr)}
+                            </del>
+                          )}
+                          <span className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+                            {formatIdr(planPricing.finalPriceIdr)}
+                          </span>
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                           {disabledByRank ? 'Sudah aktif' : `${plan.features.length} fitur`}
@@ -568,7 +597,7 @@ export function QrisCheckoutModal({
                     >
                       {submitting
                         ? 'Mengirim Konfirmasi...'
-                        : `Konfirmasi Bayar ${selectedPlan.priceFormatted}`}
+                        : `Konfirmasi Bayar ${formatIdr(selectedPricing.finalPriceIdr)}`}
                     </button>
                   </div>
                 </div>

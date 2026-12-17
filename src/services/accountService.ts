@@ -2,6 +2,7 @@ import { User } from 'firebase/auth';
 import {
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -12,10 +13,13 @@ import {
   AccountStatus,
   ADMIN_EMAIL,
   ALL_FEATURE_KEYS,
+  DEFAULT_PROMO_CONFIG,
   FREE_PLAN_FEATURES,
+  getDiscountedPlanPrice,
   PaidPlanId,
   PlanId,
   PRICING_PLANS,
+  PromoConfig,
   QRIS_MERCHANT,
   RequestStatus,
   UserRole,
@@ -335,6 +339,10 @@ export async function submitActivationPaymentRequest(params: {
 
   await ensureUserAccount(user);
 
+  const activePromo = await fetchPromoConfig();
+  const discountedPrice = getDiscountedPlanPrice(plan.priceIdr, activePromo);
+  const finalAmountIdr = discountedPrice.finalPriceIdr;
+
   const requestId = makeFirestoreSafeId('req');
   const notificationId = makeFirestoreSafeId('notif');
   const safeEmail = sanitizeText(user.email, 200);
@@ -358,7 +366,7 @@ export async function submitActivationPaymentRequest(params: {
     userName: safeUserName,
     planId: plan.id,
     planName: plan.name,
-    amountIdr: plan.priceIdr,
+    amountIdr: finalAmountIdr,
     requestedFeatures: sanitizedFeatures,
     payerName: safePayerName,
     paymentRef: safePaymentRef,
@@ -381,7 +389,7 @@ export async function submitActivationPaymentRequest(params: {
     userName: safeUserName,
     planId: plan.id,
     planName: plan.name,
-    amountIdr: plan.priceIdr,
+    amountIdr: finalAmountIdr,
     requestedFeatures: sanitizedFeatures,
     isUpgrade: upgradeFlag,
     targetAdminEmail: ADMIN_EMAIL,
@@ -427,7 +435,7 @@ export async function submitActivationPaymentRequest(params: {
       body: JSON.stringify({
         requestId,
         planName: plan.name,
-        amountIdr: plan.priceIdr,
+        amountIdr: finalAmountIdr,
         payerName: safePayerName,
         paymentRef: safePaymentRef,
         note: safeNote,
@@ -621,3 +629,87 @@ export async function markAllAdminNotificationsRead(notificationIds: string[]): 
     handleFirestoreError(error, OperationType.UPDATE, 'adminNotifications');
   }
 }
+
+function normalizePromoDoc(raw: Record<string, unknown> | undefined): PromoConfig {
+  if (!raw) return { ...DEFAULT_PROMO_CONFIG };
+  const discountType = raw.discountType === 'fixed' ? 'fixed' : 'percent';
+  const rawVal = typeof raw.discountValue === 'number' && Number.isFinite(raw.discountValue) ? raw.discountValue : 0;
+  const discountValue =
+    discountType === 'percent'
+      ? Math.max(0, Math.min(90, Math.round(rawVal)))
+      : Math.max(0, Math.min(90000, Math.round(rawVal)));
+  const expiresAtMs =
+    typeof raw.expiresAtMs === 'number' && Number.isFinite(raw.expiresAtMs) && raw.expiresAtMs > 0
+      ? Math.round(raw.expiresAtMs)
+      : null;
+
+  return {
+    enabled: Boolean(raw.enabled),
+    title: sanitizeText(typeof raw.title === 'string' ? raw.title : '', 120, DEFAULT_PROMO_CONFIG.title),
+    discountType,
+    discountValue,
+    expiresAtMs,
+    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+  };
+}
+
+export async function fetchPromoConfig(): Promise<PromoConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'appConfig', 'promo'));
+    if (!snap.exists()) return { ...DEFAULT_PROMO_CONFIG };
+    return normalizePromoDoc(snap.data() as Record<string, unknown>);
+  } catch {
+    return { ...DEFAULT_PROMO_CONFIG };
+  }
+}
+
+export function subscribePromoConfig(
+  onChange: (promo: PromoConfig) => void
+): () => void {
+  const promoRef = doc(db, 'appConfig', 'promo');
+  return onSnapshot(
+    promoRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onChange({ ...DEFAULT_PROMO_CONFIG });
+      } else {
+        onChange(normalizePromoDoc(snap.data() as Record<string, unknown>));
+      }
+    },
+    () => {
+      onChange({ ...DEFAULT_PROMO_CONFIG });
+    }
+  );
+}
+
+export async function savePromoConfig(params: {
+  adminEmail: string;
+  config: PromoConfig;
+}): Promise<void> {
+  const { adminEmail, config } = params;
+  const discountType = config.discountType === 'fixed' ? 'fixed' : 'percent';
+  const discountValue =
+    discountType === 'percent'
+      ? Math.max(0, Math.min(90, Math.round(config.discountValue)))
+      : Math.max(0, Math.min(90000, Math.round(config.discountValue)));
+
+  const payload = {
+    enabled: Boolean(config.enabled),
+    title: sanitizeText(config.title, 120, DEFAULT_PROMO_CONFIG.title),
+    discountType,
+    discountValue,
+    expiresAtMs:
+      config.expiresAtMs && Number.isFinite(config.expiresAtMs) && config.expiresAtMs > 0
+        ? Math.round(config.expiresAtMs)
+        : null,
+    updatedAt: serverTimestamp(),
+    updatedBy: sanitizeText(adminEmail, 200, ADMIN_EMAIL),
+  };
+
+  try {
+    await setDoc(doc(db, 'appConfig', 'promo'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'appConfig/promo');
+  }
+}
+

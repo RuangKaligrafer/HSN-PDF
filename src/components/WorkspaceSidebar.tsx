@@ -7,6 +7,7 @@ import {
   Home,
   Layers,
   Lock,
+  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   PenTool,
@@ -32,6 +33,7 @@ interface WorkspaceSidebarProps {
   onBackToLanding?: () => void;
   onOpenAdminPanel?: () => void;
   onRequestUpgrade?: () => void;
+  onSignOut?: () => void;
   onNotify?: (type: ToastMessage['type'], text: string) => void;
 }
 
@@ -150,6 +152,7 @@ export function WorkspaceSidebar({
   onBackToLanding,
   onOpenAdminPanel,
   onRequestUpgrade,
+  onSignOut,
   onNotify,
 }: WorkspaceSidebarProps) {
   const handleSelectItem = (item: SidebarNavItem, unlocked: boolean) => {
@@ -314,6 +317,21 @@ export function WorkspaceSidebar({
               <PanelLeftClose className="w-4 h-4 shrink-0" />
             )}
           </button>
+
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Keluar Akun"
+              aria-label="Keluar Akun"
+              className={`w-full flex items-center gap-2 py-2 rounded-xl border border-red-200/80 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-950/60 text-red-600 dark:text-red-400 text-xs font-semibold transition-colors ${
+                collapsed ? 'justify-center px-0' : 'justify-between px-3'
+              }`}
+            >
+              {!collapsed && <span>Keluar Akun</span>}
+              <LogOut className="w-4 h-4 shrink-0" />
+            </button>
+          )}
         </div>
       </aside>
 
@@ -399,6 +417,20 @@ export function WorkspaceSidebar({
                   </button>
                 )}
               </div>
+
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseMobile();
+                    onSignOut();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-red-200/80 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-950/60 text-red-600 dark:text-red-400 text-xs font-semibold transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Keluar Akun</span>
+                </button>
+              )}
             </div>
           </aside>
         </div>

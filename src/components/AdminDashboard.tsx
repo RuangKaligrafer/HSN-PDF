@@ -10,9 +10,11 @@ import {
   LogOut,
   MailWarning,
   Moon,
+  Percent,
   Search,
   Shield,
   Sun,
+  Tag,
   UserCheck,
   Users,
   X,
@@ -23,12 +25,17 @@ import {
   AccountStatus,
   ALL_FEATURE_KEYS,
   ALL_WORKSPACE_FEATURES,
+  DEFAULT_PROMO_CONFIG,
+  DiscountType,
   formatIdr,
   FREE_PLAN_FEATURES,
+  getDiscountedPlanPrice,
   getFeatureLabel,
   getPlanDisplayName,
+  isPromoActive,
   PlanId,
   PRICING_PLANS,
+  PromoConfig,
 } from '../config/plans';
 import { useAuth } from '../contexts/AuthContext';
 import { db, logFirestoreListenerError, OperationType } from '../lib/firebase';
@@ -38,8 +45,10 @@ import {
   AdminNotificationDoc,
   adminRejectActivationRequest,
   adminUpdateUserAccess,
+  fetchPromoConfig,
   markAdminNotificationRead,
   markAllAdminNotificationsRead,
+  savePromoConfig,
   UserAccountDoc,
 } from '../services/accountService';
 import { ToastMessage, WorkspaceMode } from '../types/pdf';
@@ -53,7 +62,7 @@ interface AdminDashboardProps {
   onNotify: (type: ToastMessage['type'], text: string) => void;
 }
 
-type AdminTab = 'requests' | 'users' | 'notifications';
+type AdminTab = 'requests' | 'users' | 'notifications' | 'promo';
 
 function formatTimestamp(ts?: { toDate?: () => Date } | null): string {
   if (!ts || typeof ts.toDate !== 'function') return '-';
@@ -103,6 +112,21 @@ export function AdminDashboard({
   const [userDraftFeatures, setUserDraftFeatures] = useState<WorkspaceMode[]>([]);
   const [userDraftStatus, setUserDraftStatus] = useState<AccountStatus>('active');
   const [userDraftPlan, setUserDraftPlan] = useState<PlanId>('starter');
+
+  // Promo & discount configuration state
+  const [promoDraft, setPromoDraft] = useState<PromoConfig>({ ...DEFAULT_PROMO_CONFIG });
+  const [promoSaving, setPromoSaving] = useState(false);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAdmin) return;
+    let cancelled = false;
+    void fetchPromoConfig().then((cfg) => {
+      if (!cancelled) setPromoDraft(cfg);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, isAdmin]);
 
   useEffect(() => {
     if (!authReady || !firebaseUser || !isAdmin) return;
@@ -341,6 +365,43 @@ export function AdminDashboard({
     }
   };
 
+  const toDatetimeLocalValue = (ms: number | null): string => {
+    if (!ms) return '';
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`;
+  };
+
+  const handleApplyPromoDuration = (hours: number | null) => {
+    setPromoDraft((prev) => ({
+      ...prev,
+      expiresAtMs: hours === null ? null : Date.now() + hours * 3600 * 1000,
+    }));
+  };
+
+  const handleSavePromo = async () => {
+    if (!firebaseUser?.email) return;
+    setPromoSaving(true);
+    try {
+      await savePromoConfig({
+        adminEmail: firebaseUser.email,
+        config: promoDraft,
+      });
+      onNotify(
+        'success',
+        promoDraft.enabled
+          ? 'Promo diskon aktif & langsung tampil di halaman utama dan harga paket!'
+          : 'Promo diskon dinonaktifkan. Harga kembali normal.'
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan pengaturan promo.');
+    } finally {
+      setPromoSaving(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col overflow-x-clip">
       {/* Top Bar */}
@@ -485,6 +546,18 @@ export function AdminDashboard({
             >
               Notifikasi Admin ({unreadAdminNotifications.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('promo')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                tab === 'promo'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5 text-amber-500" />
+              Promo &amp; Diskon
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -513,7 +586,7 @@ export function AdminDashboard({
               </div>
             )}
 
-            {tab !== 'notifications' && (
+            {(tab === 'requests' || tab === 'users') && (
               <div className="relative w-full sm:w-auto">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -983,6 +1056,223 @@ export function AdminDashboard({
                 </div>
               ))
             )}
+          </div>
+        )}
+
+        {/* TAB 4: Promo & Discount Settings */}
+        {!loading && tab === 'promo' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
+              <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Percent className="w-4 h-4 text-amber-500" />
+                    Pengaturan Promo &amp; Diskon Otomatis
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Mengaktifkan banner promo + timer hitung mundur di bawah menu atas, harga coret di daftar harga, &amp; nominal QRIS.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPromoDraft((prev) => ({ ...prev, enabled: !prev.enabled }))
+                  }
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors shrink-0 ${
+                    promoDraft.enabled
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {promoDraft.enabled ? 'Promo Aktif' : 'Promo Nonaktif'}
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="promo-title"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    Judul Banner Promo
+                  </label>
+                  <input
+                    id="promo-title"
+                    type="text"
+                    maxLength={120}
+                    value={promoDraft.title}
+                    onChange={(e) =>
+                      setPromoDraft((prev) => ({ ...prev, title: e.target.value }))
+                    }
+                    placeholder="Contoh: Promo Spesial Akhir Pekan · Sekali Bayar Selamanya"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                      Jenis Diskon
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([
+                        { id: 'percent', label: 'Persentase (%)' },
+                        { id: 'fixed', label: 'Potongan Nominal (Rp)' },
+                      ] as Array<{ id: DiscountType; label: string }>).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setPromoDraft((prev) => ({
+                              ...prev,
+                              discountType: opt.id,
+                              discountValue:
+                                opt.id === 'percent'
+                                  ? Math.min(90, Math.max(5, prev.discountValue || 20))
+                                  : Math.max(5000, prev.discountValue || 15000),
+                            }))
+                          }
+                          className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                            promoDraft.discountType === opt.id
+                              ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                              : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="promo-value"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      {promoDraft.discountType === 'percent'
+                        ? 'Besar Diskon (1 - 90%)'
+                        : 'Nominal Potongan (Rp)'}
+                    </label>
+                    <input
+                      id="promo-value"
+                      type="number"
+                      min={promoDraft.discountType === 'percent' ? 1 : 1000}
+                      max={promoDraft.discountType === 'percent' ? 90 : 90000}
+                      step={promoDraft.discountType === 'percent' ? 1 : 1000}
+                      value={promoDraft.discountValue}
+                      onChange={(e) =>
+                        setPromoDraft((prev) => ({
+                          ...prev,
+                          discountValue: Number(e.target.value) || 0,
+                        }))
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Masa Aktif &amp; Timer Hitung Mundur
+                  </label>
+                  <div className="flex flex-wrap gap-2 mb-2.5">
+                    {[
+                      { label: '6 Jam', hours: 6 },
+                      { label: '24 Jam', hours: 24 },
+                      { label: '3 Hari', hours: 72 },
+                      { label: '7 Hari', hours: 168 },
+                      { label: 'Tanpa Batas Waktu', hours: null },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => handleApplyPromoDuration(preset.hours)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-blue-500 text-xs font-medium text-slate-700 dark:text-slate-200"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="datetime-local"
+                    value={toDatetimeLocalValue(promoDraft.expiresAtMs)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPromoDraft((prev) => ({
+                        ...prev,
+                        expiresAtMs: val ? new Date(val).getTime() : null,
+                      }));
+                    }}
+                    className="w-full sm:w-auto px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                    {promoDraft.expiresAtMs
+                      ? `Promo berakhir pada ${new Date(promoDraft.expiresAtMs).toLocaleString('id-ID')}.`
+                      : 'Promo aktif terus sampai Anda menonaktifkannya secara manual.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Status sekarang:{' '}
+                  <strong
+                    className={
+                      isPromoActive(promoDraft)
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-slate-500'
+                    }
+                  >
+                    {isPromoActive(promoDraft) ? 'Tayang ke Semua Pengunjung' : 'Tidak Aktif'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={promoSaving}
+                  onClick={() => void handleSavePromo()}
+                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+                >
+                  {promoSaving ? 'Menyimpan...' : 'Simpan Pengaturan Promo'}
+                </button>
+              </div>
+            </div>
+
+            {/* Live Pricing Preview */}
+            <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Pratinjau Harga Coret di Halaman Harga
+              </h3>
+              <div className="space-y-3">
+                {PRICING_PLANS.map((plan) => {
+                  const pricing = getDiscountedPlanPrice(plan.priceIdr, promoDraft);
+                  return (
+                    <div
+                      key={plan.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                          {plan.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {pricing.hasDiscount ? pricing.badgeText : 'Harga normal'}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        {pricing.hasDiscount && (
+                          <div className="text-[11px] font-mono line-through text-slate-400 tabular-nums">
+                            {formatIdr(pricing.originalPriceIdr)}
+                          </div>
+                        )}
+                        <div className="text-sm font-bold font-mono text-blue-600 dark:text-blue-400 tabular-nums">
+                          {formatIdr(pricing.finalPriceIdr)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
       </main>

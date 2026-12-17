@@ -138,3 +138,13 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info';
   text: string;
 }
+
+export interface WorkspaceExportAction {
+  label: string;
+  driveTitle?: string;
+  disabled?: boolean;
+  busy?: boolean;
+  onDownload: () => void | Promise<void>;
+  onUploadToDrive: () => void | Promise<void>;
+}
+

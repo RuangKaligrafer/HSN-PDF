@@ -1,7 +1,10 @@
+import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
 import { CropRect, PaperSizeKey } from '../types/pdf';
 import { PAPER_SIZES, sanitizeFileName } from './paperSizes';
+import { drawFreeWatermarkOnCanvas, getWatermarkIconDataUrl, preloadWatermarkIcon } from './watermark';
 
+export type ScanExportFormat = 'pdf' | 'image';
 export type ScanFilterPreset = 'magic-bw' | 'color-clean' | 'grayscale' | 'original';
 
 export interface QuadPoint {
@@ -858,18 +861,110 @@ export async function processScannedImage(
   };
 }
 
-export function buildScannedPdfBlob(
+function loadHtmlImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Gagal memuat gambar halaman scan.'));
+    img.src = src;
+  });
+}
+
+async function renderScannedPageCompositeBlob(
+  page: ScannedPageItem,
+  applyWatermark: boolean,
+  mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg'
+): Promise<Blob> {
+  const baseImg = await loadHtmlImage(page.processedDataUrl);
+  const w = Math.max(1, page.width || baseImg.naturalWidth || 1200);
+  const h = Math.max(1, page.height || baseImg.naturalHeight || 1600);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Kanvas tidak tersedia untuk merender gambar scan.');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(baseImg, 0, 0, w, h);
+
+  if (page.signatures && page.signatures.length > 0) {
+    for (const sig of page.signatures) {
+      try {
+        const sigImg = await loadHtmlImage(sig.dataUrl);
+        ctx.drawImage(sigImg, sig.x * w, sig.y * h, sig.width * w, sig.height * h);
+      } catch {
+        // Ignore broken signature overlay
+      }
+    }
+  }
+
+  if (applyWatermark) {
+    const iconImg = await preloadWatermarkIcon();
+    drawFreeWatermarkOnCanvas(ctx, w, h, iconImg);
+  }
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Gagal membuat file gambar hasil scan.'))),
+      mimeType,
+      mimeType === 'image/jpeg' ? 0.92 : undefined
+    );
+  });
+}
+
+export async function buildScannedImageExportBlob(
+  pages: ScannedPageItem[],
+  options: {
+    fileName: string;
+    applyWatermark?: boolean;
+  }
+): Promise<{ blob: Blob; fileName: string; mimeType: string }> {
+  if (pages.length === 0) {
+    throw new Error('Tambahkan minimal 1 halaman hasil scan terlebih dahulu.');
+  }
+
+  const baseName = (options.fileName || 'hasil-scan-dokumen').replace(/\.(pdf|zip|jpe?g|png)$/i, '');
+  const applyWm = Boolean(options.applyWatermark);
+
+  if (pages.length === 1) {
+    const blob = await renderScannedPageCompositeBlob(pages[0], applyWm, 'image/jpeg');
+    return {
+      blob,
+      fileName: sanitizeFileName(baseName, 'jpg'),
+      mimeType: 'image/jpeg',
+    };
+  }
+
+  const zip = new JSZip();
+  for (let i = 0; i < pages.length; i++) {
+    const blob = await renderScannedPageCompositeBlob(pages[i], applyWm, 'image/jpeg');
+    const itemName = `${baseName}-hal-${String(i + 1).padStart(2, '0')}.jpg`;
+    zip.file(itemName, blob);
+  }
+  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  return {
+    blob: zipBlob,
+    fileName: sanitizeFileName(`${baseName}-gambar`, 'zip'),
+    mimeType: 'application/zip',
+  };
+}
+
+export async function buildScannedPdfBlob(
   pages: ScannedPageItem[],
   options: {
     fileName: string;
     paperSize: Exclude<PaperSizeKey, 'custom'>;
     marginMm: number;
+    applyWatermark?: boolean;
   }
-): { blob: Blob; fileName: string } {
+): Promise<{ blob: Blob; fileName: string; mimeType: string }> {
   if (pages.length === 0) {
     throw new Error('Tambahkan minimal 1 halaman hasil scan terlebih dahulu.');
   }
 
+  const iconDataUrl = options.applyWatermark ? await getWatermarkIconDataUrl() : null;
   let pdf: jsPDF | null = null;
 
   for (let i = 0; i < pages.length; i++) {
@@ -928,6 +1023,31 @@ export function buildScannedPdfBlob(
         );
       }
     }
+
+    if (options.applyWatermark) {
+      const label = 'HSN PDF · Versi Gratis';
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7.5);
+      const textW = pdf.getTextWidth(label);
+      const iconSize = iconDataUrl ? 4 : 0;
+      const padX = 2.2;
+      const gap = iconDataUrl ? 1.5 : 0;
+      const boxW = padX * 2 + iconSize + gap + textW;
+      const boxH = 6.2;
+      const boxX = pageW - boxW - 5;
+      const boxY = pageH - boxH - 4.5;
+
+      pdf.setFillColor(255, 255, 255);
+      pdf.setDrawColor(148, 163, 184);
+      pdf.setLineWidth(0.2);
+      pdf.roundedRect(boxX, boxY, boxW, boxH, 1.5, 1.5, 'FD');
+
+      if (iconDataUrl) {
+        pdf.addImage(iconDataUrl, 'PNG', boxX + padX, boxY + (boxH - iconSize) / 2, iconSize, iconSize);
+      }
+      pdf.setTextColor(15, 23, 42);
+      pdf.text(label, boxX + padX + iconSize + gap, boxY + 4.1);
+    }
   }
 
   if (!pdf) {
@@ -937,5 +1057,7 @@ export function buildScannedPdfBlob(
   return {
     blob: pdf.output('blob'),
     fileName: sanitizeFileName(options.fileName || 'hasil-scan-dokumen', 'pdf'),
+    mimeType: 'application/pdf',
   };
 }
+

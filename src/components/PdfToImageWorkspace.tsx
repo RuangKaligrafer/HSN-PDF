@@ -1,18 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckSquare,
-  CloudUpload,
   Download,
   Eye,
-  FileArchive,
+  FileImage,
   FileText,
   HardDrive,
+  Info,
   Loader2,
+  SlidersHorizontal,
   Square,
   Upload,
   X,
 } from 'lucide-react';
-import { ExportImageFormat, PdfToImageSettings } from '../types/pdf';
+import { ExportImageFormat, PdfToImageSettings, WorkspaceExportAction } from '../types/pdf';
 import {
   DRIVE_DRAG_MIME,
   DriveTargetFolder,
@@ -30,12 +31,15 @@ import {
 } from '../utils/pdfExtractor';
 import { generateSamplePdfBuffer } from '../utils/sampleAssets';
 import { PendingDriveUpload } from './DriveUploadConfirmModal';
+import { MobileDockTool, MobileToolDock } from './MobileToolDock';
 
 interface PdfToImageWorkspaceProps {
+  isActive?: boolean;
   driveOpen: boolean;
   onToggleDrive: () => void;
   activeDriveFolder: DriveTargetFolder;
   onRequestDriveUpload: (upload: PendingDriveUpload) => void;
+  onRegisterExport?: (action: WorkspaceExportAction | null) => void;
   incomingDrivePdf: File | null;
   onConsumeDrivePdf: () => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -57,10 +61,12 @@ const SCALE_OPTIONS = [
 ];
 
 export function PdfToImageWorkspace({
+  isActive = true,
   driveOpen,
   onToggleDrive,
   activeDriveFolder,
   onRequestDriveUpload,
+  onRegisterExport,
   incomingDrivePdf,
   onConsumeDrivePdf,
   onNotify,
@@ -76,6 +82,7 @@ export function PdfToImageWorkspace({
     null
   );
   const [downloadingPage, setDownloadingPage] = useState<number | null>(null);
+  const [mobileToolId, setMobileToolId] = useState<string | null>(null);
 
   // Lightbox preview state
   const [previewModal, setPreviewModal] = useState<{
@@ -283,26 +290,29 @@ export function PdfToImageWorkspace({
     }
   };
 
-  const handleSingleDownload = async (pageNumber: number) => {
-    if (!loadedPdf || downloadingPage !== null) return;
-    setDownloadingPage(pageNumber);
-    try {
-      await downloadSinglePdfPage(
-        loadedPdf.doc,
-        pageNumber,
-        loadedPdf.fileName,
-        settings,
-        applyWatermark
-      );
-      onNotify('success', `Halaman ${pageNumber} berhasil diunduh.`);
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal mengunduh halaman.');
-    } finally {
-      setDownloadingPage(null);
-    }
-  };
+  const handleSingleDownload = useCallback(
+    async (pageNumber: number) => {
+      if (!loadedPdf || downloadingPage !== null) return;
+      setDownloadingPage(pageNumber);
+      try {
+        await downloadSinglePdfPage(
+          loadedPdf.doc,
+          pageNumber,
+          loadedPdf.fileName,
+          settings,
+          applyWatermark
+        );
+        onNotify('success', `Halaman ${pageNumber} berhasil diunduh.`);
+      } catch (err) {
+        onNotify('error', err instanceof Error ? err.message : 'Gagal mengunduh halaman.');
+      } finally {
+        setDownloadingPage(null);
+      }
+    },
+    [applyWatermark, downloadingPage, loadedPdf, onNotify, settings]
+  );
 
-  const handleExportSelected = async () => {
+  const handleExportSelected = useCallback(async () => {
     if (!loadedPdf || exporting) return;
     const selectedNums = loadedPdf.pages.filter((p) => p.selected).map((p) => p.pageNumber);
     if (selectedNums.length === 0) {
@@ -337,14 +347,226 @@ export function PdfToImageWorkspace({
         setExportProgress(null);
       }, 350);
     }
-  };
+  }, [applyWatermark, exporting, handleSingleDownload, loadedPdf, onNotify, settings]);
+
+  const handleRequestDriveUpload = useCallback(() => {
+    if (!loadedPdf) return;
+    const selectedNums = loadedPdf.pages.filter((p) => p.selected).map((p) => p.pageNumber);
+    if (selectedNums.length === 0) return;
+
+    const cleanBase = loadedPdf.fileName.replace(/\.pdf$/i, '') || 'HSN-PDF';
+    const ext = settings.format === 'jpeg' ? 'jpg' : settings.format;
+    const isSingle = selectedNums.length === 1;
+    const defaultName = isSingle
+      ? sanitizeFileName(`${cleanBase}-hal-${String(selectedNums[0]).padStart(2, '0')}`, ext)
+      : sanitizeFileName(`${cleanBase}-gambar`, 'zip');
+    const mime = isSingle ? getMimeFromFormat(settings.format) : 'application/zip';
+
+    onRequestDriveUpload({
+      defaultFileName: defaultName,
+      mimeType: mime,
+      description: isSingle
+        ? `Halaman ${selectedNums[0]} akan diekspor sebagai gambar ${ext.toUpperCase()} dan diunggah langsung ke folder Google Drive yang sedang dibuka.`
+        : `${selectedNums.length} halaman terpilih akan dikemas sebagai arsip ZIP (${ext.toUpperCase()}) dan diunggah langsung ke folder Google Drive yang sedang dibuka.`,
+      buildBlob: (onProg) =>
+        buildSelectedPagesExportBlob(
+          loadedPdf.doc,
+          selectedNums,
+          loadedPdf.fileName,
+          settings,
+          onProg,
+          applyWatermark
+        ),
+    });
+  }, [applyWatermark, loadedPdf, onRequestDriveUpload, settings]);
 
   const selectedCount = loadedPdf ? loadedPdf.pages.filter((p) => p.selected).length : 0;
   const firstPage = loadedPdf?.pages[0];
 
+  const downloadRef = useRef(handleExportSelected);
+  downloadRef.current = handleExportSelected;
+  const driveRef = useRef(handleRequestDriveUpload);
+  driveRef.current = handleRequestDriveUpload;
+
+  useEffect(() => {
+    if (!isActive || !onRegisterExport) return;
+    const fmtLabel = settings.format === 'jpeg' ? 'JPG' : settings.format.toUpperCase();
+    onRegisterExport({
+      label:
+        selectedCount > 1
+          ? `ZIP ${selectedCount} Gambar (${fmtLabel})`
+          : `Gambar ${fmtLabel} (${selectedCount} Hal)`,
+      driveTitle: `Folder: ${activeDriveFolder.name}`,
+      disabled: !loadedPdf || selectedCount === 0,
+      busy: exporting,
+      onDownload: () => downloadRef.current(),
+      onUploadToDrive: () => driveRef.current(),
+    });
+  }, [isActive, onRegisterExport, loadedPdf, selectedCount, settings.format, activeDriveFolder.name, exporting]);
+
+  const renderFormatControls = () => (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+          Format Output
+        </span>
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          {(['png', 'jpeg', 'webp'] as ExportImageFormat[]).map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              onClick={() => setSettings((s) => ({ ...s, format: fmt }))}
+              className={`py-1.5 rounded-md text-xs font-medium uppercase transition-colors ${
+                settings.format === fmt
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {fmt === 'jpeg' ? 'JPG' : fmt}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          {settings.format === 'png'
+            ? 'PNG tanpa kompresi — paling tajam untuk teks & grafik.'
+            : settings.format === 'jpeg'
+            ? 'JPG ukuran ringan — cocok untuk berbagi cepat.'
+            : 'WebP modern — tajam dengan ukuran file sangat kecil.'}
+        </p>
+      </div>
+
+      {settings.format !== 'png' && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-slate-700 dark:text-slate-300">
+              Kualitas Kompresi
+            </span>
+            <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              {Math.round(settings.quality * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.5}
+            max={1}
+            step={0.02}
+            value={settings.quality}
+            onChange={(e) => setSettings((s) => ({ ...s, quality: Number(e.target.value) }))}
+            className="w-full accent-blue-600"
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  const renderResolutionControls = () => (
+    <div className="space-y-2">
+      <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+        Resolusi Render
+      </span>
+      <div className="grid grid-cols-2 gap-1.5">
+        {SCALE_OPTIONS.map((opt) => {
+          const active = settings.scale === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setSettings((s) => ({ ...s, scale: opt.value }))}
+              className={`px-3 py-2 rounded-lg border text-left transition-colors ${
+                active
+                  ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+              }`}
+            >
+              <div className="text-xs font-semibold font-mono tabular-nums">{opt.label}</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                {opt.dpi}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {firstPage && (
+        <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 pt-1">
+          Estimasi Hal 1: {Math.round(firstPage.widthPt * settings.scale)} ×{' '}
+          {Math.round(firstPage.heightPt * settings.scale)} px
+        </p>
+      )}
+    </div>
+  );
+
+  const mobileTools: MobileDockTool[] = [
+    {
+      id: 'format',
+      label: 'Format Gambar',
+      icon: FileImage,
+      badge: settings.format.toUpperCase(),
+      content: renderFormatControls(),
+    },
+    {
+      id: 'resolution',
+      label: 'Resolusi DPI',
+      icon: SlidersHorizontal,
+      badge: `${settings.scale}×`,
+      content: renderResolutionControls(),
+    },
+    {
+      id: 'selection',
+      label: 'Pilih Halaman',
+      icon: Info,
+      badge: loadedPdf ? `${selectedCount}/${loadedPdf.numPages}` : undefined,
+      disabled: !loadedPdf,
+      content: loadedPdf ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBatchSelection('all')}
+              className="py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+            >
+              Semua
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatchSelection('none')}
+              className="py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatchSelection('odd')}
+              className="py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+            >
+              Ganjil
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatchSelection('even')}
+              className="py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+            >
+              Genap
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="truncate font-medium">{loadedPdf.fileName}</span>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shrink-0"
+            >
+              Ganti PDF
+            </button>
+          </div>
+        </div>
+      ) : null,
+    },
+  ];
+
   return (
     <div
-      className="flex-1 flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)] lg:h-full lg:min-h-0 lg:overflow-hidden"
+      className="flex-1 flex flex-col lg:flex-row min-h-0 h-full overflow-hidden"
       onDragOver={(e) => {
         if (
           e.dataTransfer.types.includes('Files') ||
@@ -398,25 +620,20 @@ export function PdfToImageWorkspace({
         }}
       />
 
-      {/* MAIN VIEWPORT: Page Grid */}
-      <main className="flex-1 flex flex-col min-w-0 min-h-0 lg:h-full relative canvas-desk-bg">
+      {/* MAIN VIEWPORT: Page Grid (Pinned on Mobile) */}
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 h-full relative canvas-desk-bg overflow-hidden">
         {/* Toolbar */}
-        <div className="min-h-12 px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-[#111827]/85 backdrop-blur-sm flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400 min-w-0 flex-wrap">
+        <div className="min-h-11 px-3 sm:px-4 py-1.5 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-[#111827]/85 backdrop-blur-sm flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 min-w-0 flex-wrap">
             {directionSwitcher || (
               <span className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 Ekstrak PDF ke Gambar
               </span>
             )}
             {loadedPdf && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="truncate max-w-[240px]">{loadedPdf.fileName}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums whitespace-nowrap">
-                  {selectedCount}/{loadedPdf.numPages} dipilih
-                </span>
-              </>
+              <span className="font-mono tabular-nums whitespace-nowrap hidden sm:inline">
+                · {selectedCount}/{loadedPdf.numPages} dipilih
+              </span>
             )}
           </div>
 
@@ -431,43 +648,46 @@ export function PdfToImageWorkspace({
               }`}
             >
               <HardDrive className="w-3.5 h-3.5" />
-              <span>Google Drive</span>
+              <span className="hidden sm:inline">Google Drive</span>
+              <span className="sm:hidden">Drive</span>
             </button>
 
             {loadedPdf && (
-              <>
+              <div className="hidden md:flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setBatchSelection('all')}
-                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+                  className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
                   Pilih Semua
                 </button>
                 <button
                   type="button"
                   onClick={() => setBatchSelection('none')}
-                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+                  className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
-                  Batal Pilih
+                  Batal
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setBatchSelection('odd')}
-                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
-                >
-                  Ganjil
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBatchSelection('even')}
-                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
-                >
-                  Genap
-                </button>
-              </>
+              </div>
             )}
           </div>
         </div>
+
+        {/* Inline Export Progress */}
+        {exportProgress && (
+          <div className="px-4 py-1.5 bg-blue-50 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-900 flex items-center gap-3 text-xs shrink-0">
+            <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
+            <span className="text-blue-800 dark:text-blue-200 font-medium truncate">
+              {exportProgress.label}
+            </span>
+            <div className="w-24 h-1.5 rounded-full bg-blue-200 dark:bg-blue-900 overflow-hidden ml-auto shrink-0">
+              <div
+                className="h-full bg-blue-600 transition-all duration-150"
+                style={{ width: `${exportProgress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Drag Overlay */}
         {isDragging && (
@@ -477,20 +697,17 @@ export function PdfToImageWorkspace({
               <p className="text-sm font-semibold text-slate-900 dark:text-white">
                 Lepaskan file PDF di sini
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Semua halaman akan langsung dirender sebagai pratinjau
-              </p>
             </div>
           </div>
         )}
 
-        {/* Viewport Body — supports Mouse Drag-Box (Marquee) Selection */}
+        {/* Viewport Body */}
         <div
           onPointerDown={handleGridPointerDown}
-          className="flex-1 min-h-0 overflow-auto p-6 sm:p-8 select-none"
+          className="flex-1 min-h-0 overflow-auto p-4 sm:p-8 select-none"
         >
           {loadingState ? (
-            <div className="h-full min-h-[400px] flex items-center justify-center">
+            <div className="h-full min-h-[260px] flex items-center justify-center">
               <div className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 space-y-3 text-center">
                 <Loader2 className="w-7 h-7 text-blue-600 dark:text-blue-400 animate-spin mx-auto" />
                 <p className="text-sm font-medium text-slate-900 dark:text-white">
@@ -502,28 +719,25 @@ export function PdfToImageWorkspace({
                     style={{ width: `${loadingState.percent}%` }}
                   />
                 </div>
-                <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {loadingState.percent}%
-                </p>
               </div>
             </div>
           ) : !loadedPdf ? (
-            <div className="h-full min-h-[420px] flex items-center justify-center">
-              <div className="w-full max-w-lg rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-[#111827]/90 p-8 sm:p-10 text-center">
+            <div className="h-full min-h-[260px] flex items-center justify-center">
+              <div className="w-full max-w-lg rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-[#111827]/90 p-6 sm:p-10 text-center">
                 <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto mb-4">
                   <FileText className="w-6 h-6" />
                 </div>
-                <h1 className="text-lg font-semibold text-slate-900 dark:text-white text-balance">
+                <h1 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-white text-balance">
                   Ubah Halaman PDF Menjadi Gambar Tajam
                 </h1>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 max-w-sm mx-auto leading-relaxed">
-                  Seret dokumen PDF Anda ke sini untuk melihat setiap halaman dan mengekspornya ke PNG, JPEG, atau WebP hingga 300 DPI.
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-2 max-w-sm mx-auto leading-relaxed">
+                  Seret dokumen PDF Anda ke sini untuk mengekspornya ke PNG, JPEG, atau WebP hingga 300 DPI.
                 </p>
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
                   >
                     <Upload className="w-4 h-4" />
                     <span>Pilih File PDF</span>
@@ -531,30 +745,24 @@ export function PdfToImageWorkspace({
                   <button
                     type="button"
                     onClick={onToggleDrive}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 text-sm font-medium transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
                   >
                     <HardDrive className="w-4 h-4" />
-                    <span>Dari Google Drive</span>
+                    <span>Google Drive</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleLoadSamplePdf}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 text-sm font-medium transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
                   >
                     <span>Muat Contoh</span>
                   </button>
                 </div>
-                <p className="mt-5 text-xs text-slate-400 dark:text-slate-500">
-                  Ekspor satuan atau massal (.ZIP) · Aman & diproses lokal di browser
-                </p>
               </div>
             </div>
           ) : (
             <div className="max-w-[1200px] mx-auto space-y-4">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Tips: Seret kotak mouse di area halaman untuk memilih banyak halaman sekaligus, atau tahan Shift lalu klik untuk seleksi rentang.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-6">
                 {loadedPdf.pages.map((page) => {
                   const isBusy = downloadingPage === page.pageNumber;
                   const isPreviewBusy = loadingPreviewPage === page.pageNumber;
@@ -574,7 +782,6 @@ export function PdfToImageWorkspace({
                           : 'border-slate-200 dark:border-slate-800'
                       }`}
                     >
-                      {/* Thumbnail Area */}
                       <div
                         onClick={(e) => togglePageSelection(page.pageNumber, e)}
                         role="button"
@@ -603,46 +810,45 @@ export function PdfToImageWorkspace({
                         </div>
                       </div>
 
-                    {/* Footer Metadata & Actions */}
-                    <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Halaman {page.pageNumber}
-                        </p>
-                        <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
-                          {outW} × {outH} px
-                        </p>
-                      </div>
+                      <div className="p-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Halaman {page.pageNumber}
+                          </p>
+                          <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                            {outW} × {outH} px
+                          </p>
+                        </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenLightbox(page.pageNumber)}
-                          disabled={isPreviewBusy}
-                          title="Pratinjau ukuran penuh"
-                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        >
-                          {isPreviewBusy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleSingleDownload(page.pageNumber)}
-                          disabled={isBusy}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white text-xs font-medium transition-colors whitespace-nowrap"
-                        >
-                          {isBusy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Download className="w-3.5 h-3.5" />
-                          )}
-                          <span>Unduh</span>
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenLightbox(page.pageNumber)}
+                            disabled={isPreviewBusy}
+                            title="Pratinjau ukuran penuh"
+                            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                          >
+                            {isPreviewBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSingleDownload(page.pageNumber)}
+                            disabled={isBusy}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white text-xs font-medium transition-colors whitespace-nowrap"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            <span>Unduh</span>
+                          </button>
+                        </div>
                       </div>
-                    </div>
                     </div>
                   );
                 })}
@@ -651,7 +857,6 @@ export function PdfToImageWorkspace({
           )}
         </div>
 
-        {/* Floating Marquee Selection Box */}
         {marqueeRect && (
           <div
             className="fixed z-50 pointer-events-none border border-blue-500 bg-blue-500/15 dark:bg-blue-400/20 rounded-xs"
@@ -665,8 +870,8 @@ export function PdfToImageWorkspace({
         )}
       </main>
 
-      {/* RIGHT INSPECTOR: Format, DPI, Quality & ZIP Export */}
-      <aside className="w-full lg:w-[305px] xl:w-[325px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col min-h-0 lg:h-full lg:overflow-hidden">
+      {/* DESKTOP RIGHT INSPECTOR */}
+      <aside className="hidden lg:flex w-[305px] xl:w-[325px] shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex-col min-h-0 h-full overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Pengaturan Gambar
@@ -674,7 +879,6 @@ export function PdfToImageWorkspace({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
-          {/* Active File Summary */}
           {loadedPdf && (
             <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 space-y-2">
               <div className="flex items-start justify-between gap-2">
@@ -705,189 +909,25 @@ export function PdfToImageWorkspace({
             </div>
           )}
 
-          {/* Output Format */}
-          <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Format Output
-            </span>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              {(['png', 'jpeg', 'webp'] as ExportImageFormat[]).map((fmt) => (
-                <button
-                  key={fmt}
-                  type="button"
-                  onClick={() => setSettings((s) => ({ ...s, format: fmt }))}
-                  className={`py-1.5 rounded-md text-xs font-medium uppercase transition-colors ${
-                    settings.format === fmt
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {fmt === 'jpeg' ? 'JPG' : fmt}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {settings.format === 'png'
-                ? 'PNG tanpa kompresi — paling tajam untuk teks & grafik.'
-                : settings.format === 'jpeg'
-                ? 'JPG ukuran ringan — cocok untuk berbagi cepat.'
-                : 'WebP modern — tajam dengan ukuran file sangat kecil.'}
-            </p>
+          {renderFormatControls()}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+            {renderResolutionControls()}
           </div>
-
-          {/* Resolution / Scale */}
-          <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Resolusi Render
-            </span>
-            <div className="grid grid-cols-2 gap-1.5">
-              {SCALE_OPTIONS.map((opt) => {
-                const active = settings.scale === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setSettings((s) => ({ ...s, scale: opt.value }))}
-                    className={`px-3 py-2 rounded-lg border text-left transition-colors ${
-                      active
-                        ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold font-mono tabular-nums">{opt.label}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                      {opt.dpi}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {firstPage && (
-              <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 pt-1">
-                Estimasi ukuran Hal 1: {Math.round(firstPage.widthPt * settings.scale)} ×{' '}
-                {Math.round(firstPage.heightPt * settings.scale)} px
-              </p>
-            )}
-          </div>
-
-          {/* Quality Slider (for JPG / WebP) */}
-          {settings.format !== 'png' && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  Kualitas Kompresi
-                </span>
-                <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {Math.round(settings.quality * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.5}
-                max={1}
-                step={0.02}
-                value={settings.quality}
-                onChange={(e) => setSettings((s) => ({ ...s, quality: Number(e.target.value) }))}
-                className="w-full accent-blue-600"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Sticky Primary Export Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs shrink-0 sticky bottom-0 z-10">
-          {exportProgress && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                <span className="truncate">{exportProgress.label}</span>
-                <span className="font-mono tabular-nums">{exportProgress.percent}%</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-blue-600 transition-all duration-150"
-                  style={{ width: `${exportProgress.percent}%` }}
-                />
-              </div>
-            </div>
-          )}
 
           {applyWatermark && (
-            <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-snug">
-              Versi Gratis menyertakan watermark HSN pada gambar hasil ekspor.
+            <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-snug bg-amber-50/70 dark:bg-amber-950/30 p-2.5 rounded-lg border border-amber-200/80 dark:border-amber-900">
+              Versi Gratis menyertakan lencana HSN di sudut bawah gambar hasil ekspor.
             </p>
           )}
-
-          <button
-            type="button"
-            disabled={!loadedPdf || selectedCount === 0 || exporting}
-            onClick={handleExportSelected}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-          >
-            {exporting ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Mengekspor...</span>
-              </>
-            ) : selectedCount > 1 ? (
-              <>
-                <FileArchive className="w-4 h-4" />
-                <span>Unduh {selectedCount} Halaman (.ZIP)</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-4 h-4" />
-                <span>Unduh Gambar ({selectedCount} Hal)</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            disabled={!loadedPdf || selectedCount === 0 || exporting}
-            onClick={() => {
-              if (!loadedPdf) return;
-              const selectedNums = loadedPdf.pages
-                .filter((p) => p.selected)
-                .map((p) => p.pageNumber);
-              if (selectedNums.length === 0) return;
-
-              const cleanBase = loadedPdf.fileName.replace(/\.pdf$/i, '') || 'HSN-PDF';
-              const ext = settings.format === 'jpeg' ? 'jpg' : settings.format;
-              const isSingle = selectedNums.length === 1;
-              const defaultName = isSingle
-                ? sanitizeFileName(
-                    `${cleanBase}-hal-${String(selectedNums[0]).padStart(2, '0')}`,
-                    ext
-                  )
-                : sanitizeFileName(`${cleanBase}-gambar`, 'zip');
-              const mime = isSingle ? getMimeFromFormat(settings.format) : 'application/zip';
-
-              onRequestDriveUpload({
-                defaultFileName: defaultName,
-                mimeType: mime,
-                description: isSingle
-                  ? `Halaman ${selectedNums[0]} akan diekspor sebagai gambar ${ext.toUpperCase()} dan diunggah langsung ke folder Google Drive yang sedang dibuka.`
-                  : `${selectedNums.length} halaman terpilih akan dikemas sebagai arsip ZIP (${ext.toUpperCase()}) dan diunggah langsung ke folder Google Drive yang sedang dibuka.`,
-                buildBlob: (onProg) =>
-                  buildSelectedPagesExportBlob(
-                    loadedPdf.doc,
-                    selectedNums,
-                    loadedPdf.fileName,
-                    settings,
-                    onProg,
-                    applyWatermark
-                  ),
-              });
-            }}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-            title={`Unggah langsung ke ${activeDriveFolder.pathLabel}`}
-          >
-            <CloudUpload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="truncate">Unggah ke Drive ({activeDriveFolder.name})</span>
-          </button>
         </div>
       </aside>
+
+      {/* MOBILE BOTTOM SLIDEABLE TOOL DOCK */}
+      <MobileToolDock
+        tools={mobileTools}
+        activeToolId={mobileToolId}
+        onSelectTool={setMobileToolId}
+      />
 
       {/* High-Resolution Lightbox Modal */}
       {previewModal && (

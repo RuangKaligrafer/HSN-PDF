@@ -165,3 +165,84 @@ export function getFeatureLabel(key: WorkspaceMode): string {
 export function formatIdr(amount: number): string {
   return `Rp ${amount.toLocaleString('id-ID')}`;
 }
+
+export type DiscountType = 'percent' | 'fixed';
+
+export interface PromoConfig {
+  enabled: boolean;
+  title: string;
+  discountType: DiscountType;
+  discountValue: number;
+  expiresAtMs: number | null; // null = no expiration timer (or open-ended)
+  updatedAtMs?: number;
+  updatedBy?: string;
+}
+
+export const DEFAULT_PROMO_CONFIG: PromoConfig = {
+  enabled: false,
+  title: 'Promo Spesial Paket Lifetime',
+  discountType: 'percent',
+  discountValue: 20,
+  expiresAtMs: null,
+};
+
+export function isPromoActive(promo: PromoConfig | null | undefined, nowMs = Date.now()): boolean {
+  if (!promo || !promo.enabled || promo.discountValue <= 0) return false;
+  if (promo.expiresAtMs !== null && promo.expiresAtMs <= nowMs) return false;
+  return true;
+}
+
+export function getDiscountedPlanPrice(
+  basePriceIdr: number,
+  promo: PromoConfig | null | undefined,
+  nowMs = Date.now()
+): {
+  hasDiscount: boolean;
+  originalPriceIdr: number;
+  finalPriceIdr: number;
+  discountAmountIdr: number;
+  badgeText: string;
+} {
+  if (!isPromoActive(promo, nowMs) || !promo) {
+    return {
+      hasDiscount: false,
+      originalPriceIdr: basePriceIdr,
+      finalPriceIdr: basePriceIdr,
+      discountAmountIdr: 0,
+      badgeText: '',
+    };
+  }
+
+  let discount = 0;
+  let badgeText = '';
+  if (promo.discountType === 'percent') {
+    const pct = Math.max(1, Math.min(90, Math.round(promo.discountValue)));
+    discount = Math.round((basePriceIdr * pct) / 100);
+    badgeText = `Hemat ${pct}%`;
+  } else {
+    discount = Math.max(0, Math.round(promo.discountValue));
+    badgeText = `Potongan ${formatIdr(Math.min(discount, Math.max(0, basePriceIdr - 1000)))}`;
+  }
+
+  const finalPriceIdr = Math.max(1000, Math.round(basePriceIdr - discount));
+  const actualDiscount = Math.max(0, basePriceIdr - finalPriceIdr);
+
+  if (actualDiscount <= 0) {
+    return {
+      hasDiscount: false,
+      originalPriceIdr: basePriceIdr,
+      finalPriceIdr: basePriceIdr,
+      discountAmountIdr: 0,
+      badgeText: '',
+    };
+  }
+
+  return {
+    hasDiscount: true,
+    originalPriceIdr: basePriceIdr,
+    finalPriceIdr,
+    discountAmountIdr: actualDiscount,
+    badgeText,
+  };
+}
+

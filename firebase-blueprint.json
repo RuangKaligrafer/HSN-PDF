@@ -318,6 +318,21 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PromoConfig": {
+      "title": "PromoConfig",
+      "description": "Global discount banner and pricing promo configuration managed by admin.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "discountType": { "type": "string", "enum": ["percent", "fixed"] },
+        "discountValue": { "type": "number" },
+        "expiresAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["enabled", "title", "discountType", "discountValue", "updatedAt"]
     }
   },
   "firestore": {
@@ -336,6 +351,11 @@
     "/adminNotifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AdminNotification" },
       "description": "Real-time notifications for admin approval."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PromoConfig" },
+      "description": "Publicly readable promo configuration editable by admin."
     }
   }
 }
+

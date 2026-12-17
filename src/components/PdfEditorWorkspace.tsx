@@ -2,9 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Blend,
   Bold,
-  CloudUpload,
+  Check,
   Crop,
-  Download,
   Eraser,
   Eye,
   EyeOff,
@@ -12,12 +11,14 @@ import {
   HardDrive,
   ImagePlus,
   Italic,
+  Layers,
   Loader2,
   Lock,
   MousePointer2,
   Redo2,
   RotateCw,
   Scissors,
+  SlidersHorizontal,
   Trash2,
   Type,
   Undo2,
@@ -26,6 +27,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { WorkspaceExportAction } from '../types/pdf';
 import { FULL_CROP } from '../utils/cropImage';
 import {
   DRIVE_DRAG_MIME,
@@ -53,8 +55,10 @@ import { triggerBlobDownload } from '../utils/pdfExtractor';
 import { generateSamplePdfBuffer } from '../utils/sampleAssets';
 import { PendingDriveUpload } from './DriveUploadConfirmModal';
 import { ImageCropModal } from './ImageCropModal';
+import { MobileToolDock } from './MobileToolDock';
 
 interface PdfEditorWorkspaceProps {
+  isActive?: boolean;
   driveOpen: boolean;
   onToggleDrive: () => void;
   activeDriveFolder: DriveTargetFolder;
@@ -63,6 +67,7 @@ interface PdfEditorWorkspaceProps {
   onConsumeDrivePdf: () => void;
   incomingDriveImages: File[];
   onConsumeDriveImages: () => void;
+  onRegisterExport?: (action: WorkspaceExportAction | null) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -105,6 +110,7 @@ const BLEND_MODE_OPTIONS: Array<{ id: ImageBlendMode; label: string; hint: strin
 ];
 
 export function PdfEditorWorkspace({
+  isActive = true,
   driveOpen,
   onToggleDrive,
   activeDriveFolder,
@@ -113,6 +119,7 @@ export function PdfEditorWorkspace({
   onConsumeDrivePdf,
   incomingDriveImages,
   onConsumeDriveImages,
+  onRegisterExport,
   onNotify,
 }: PdfEditorWorkspaceProps) {
   const [loadedPdf, setLoadedPdf] = useState<LoadedEditablePdf | null>(null);
@@ -126,6 +133,8 @@ export function PdfEditorWorkspace({
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [showElementHints, setShowElementHints] = useState(true);
   const [lockImageAspect, setLockImageAspect] = useState(true);
+  const [lockedImageIds, setLockedImageIds] = useState<Record<string, boolean>>({});
+  const [mobileDockTool, setMobileDockTool] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
 
   // Marquee rect for grabbing any region of the PDF as an editable image
@@ -598,6 +607,10 @@ export function PdfEditorWorkspace({
     handle: ResizeHandle
   ) => {
     if (e.button !== 0 || !activePage) return;
+    if (kind === 'image' && lockedImageIds[id]) {
+      setSelected({ kind, id });
+      return;
+    }
     e.stopPropagation();
     setSelected({ kind, id });
     if (kind !== 'text' || editingTextId !== id) {
@@ -626,7 +639,7 @@ export function PdfEditorWorkspace({
     const onMove = (ev: PointerEvent) => {
       const dxPt = (ev.clientX - startX) / zoom;
       const dyPt = (ev.clientY - startY) / zoom;
-      if (!moved && Math.hypot(dxPt, dyPt) < 1.5) return;
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
       moved = true;
 
       let nextX = origX;
@@ -815,7 +828,7 @@ export function PdfEditorWorkspace({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [deleteSelectedItem, editingTextId, selected]);
 
-  const handleDownloadEditedPdf = async () => {
+  const handleDownloadEditedPdf = useCallback(async () => {
     if (!loadedPdf || exporting) return;
     setExporting(true);
     setExportProgress({ percent: 5, label: 'Memulai penyimpanan PDF...' });
@@ -833,9 +846,9 @@ export function PdfEditorWorkspace({
         setExportProgress(null);
       }, 300);
     }
-  };
+  }, [edits, exporting, loadedPdf, onNotify, outputName]);
 
-  const handleDriveUpload = () => {
+  const handleDriveUpload = useCallback(() => {
     if (!loadedPdf) return;
     const totalEdits =
       edits.textItems.length + edits.imageItems.length + edits.maskItems.length;
@@ -846,7 +859,24 @@ export function PdfEditorWorkspace({
       description: `Dokumen PDF "${loadedPdf.fileName}" dengan ${totalEdits} perubahan teks/gambar akan diunggah langsung ke folder Google Drive yang sedang dibuka.`,
       buildBlob: (onProg) => exportEditedPdfBlob(loadedPdf, edits, outputName, onProg),
     });
-  };
+  }, [edits, loadedPdf, onRequestDriveUpload, outputName]);
+
+  const downloadFnRef = useRef(handleDownloadEditedPdf);
+  downloadFnRef.current = handleDownloadEditedPdf;
+  const driveFnRef = useRef(handleDriveUpload);
+  driveFnRef.current = handleDriveUpload;
+
+  useEffect(() => {
+    if (!isActive || !onRegisterExport) return;
+    onRegisterExport({
+      label: loadedPdf ? `PDF Edit (${loadedPdf.pages.length} Hal)` : 'PDF Hasil Edit',
+      driveTitle: `Folder: ${activeDriveFolder.name}`,
+      disabled: !loadedPdf,
+      busy: exporting,
+      onDownload: () => downloadFnRef.current(),
+      onUploadToDrive: () => driveFnRef.current(),
+    });
+  }, [isActive, onRegisterExport, loadedPdf, activeDriveFolder.name, exporting]);
 
   const pageMasks = useMemo(
     () => edits.maskItems.filter((m) => m.pageIndex === activePageIndex),
@@ -878,7 +908,7 @@ export function PdfEditorWorkspace({
 
   return (
     <div
-      className="flex-1 flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)] lg:h-full lg:min-h-0 lg:overflow-hidden"
+      className="flex-1 flex flex-col lg:flex-row min-h-0 h-full overflow-hidden"
       onDragOver={(e) => {
         if (
           e.dataTransfer.types.includes('Files') ||
@@ -967,9 +997,9 @@ export function PdfEditorWorkspace({
         }}
       />
 
-      {/* LEFT SIDEBAR: Pages Navigator */}
+      {/* DESKTOP LEFT SIDEBAR: Pages Navigator */}
       {loadedPdf && (
-        <aside className="w-full lg:w-[205px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col max-h-[210px] lg:max-h-none min-h-0 lg:h-full lg:overflow-hidden">
+        <aside className="hidden lg:flex w-[205px] shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex-col min-h-0 h-full overflow-hidden">
           <div className="px-3 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
             <span className="text-xs font-semibold text-slate-900 dark:text-white">
               Halaman ({loadedPdf.pages.length})
@@ -1028,9 +1058,9 @@ export function PdfEditorWorkspace({
       )}
 
       {/* CENTER INTERACTIVE PDF EDITOR CANVAS */}
-      <main className="flex-1 flex flex-col min-w-0 min-h-0 lg:h-full relative canvas-desk-bg">
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden relative canvas-desk-bg">
         {/* Editor Toolbar */}
-        <div className="min-h-12 px-3 sm:px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-[#111827]/90 backdrop-blur-sm flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="min-h-12 px-3 sm:px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-[#111827]/90 backdrop-blur-sm flex items-center justify-between gap-2 overflow-x-auto shrink-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
@@ -1184,6 +1214,24 @@ export function PdfEditorWorkspace({
             </button>
           </div>
         </div>
+
+        {exportProgress && (
+          <div className="px-4 py-1.5 bg-blue-50/90 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-900 flex items-center gap-3 shrink-0">
+            <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between text-[11px] font-medium text-blue-700 dark:text-blue-300 mb-1">
+                <span className="truncate">{exportProgress.label}</span>
+                <span className="font-mono tabular-nums">{exportProgress.percent}%</span>
+              </div>
+              <div className="h-1 rounded-full bg-blue-200 dark:bg-blue-900 overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-150"
+                  style={{ width: `${exportProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Drag Overlay */}
         {isDraggingOver && (
@@ -1513,14 +1561,22 @@ export function PdfEditorWorkspace({
                 {/* Layer 4: Editable PDF Images & Newly Added Images (with Shape Crop & Solid BG Blend) */}
                 {pageImages.map((imgItem) => {
                   const isSel = selected?.kind === 'image' && selected.id === imgItem.id;
+                  const isImgLocked = Boolean(lockedImageIds[imgItem.id]);
                   return (
                     <div
                       key={imgItem.id}
                       data-editor-item="true"
-                      onPointerDown={(e) => startItemDragOrResize(e, 'image', imgItem.id, 'move')}
+                      onPointerDown={(e) => {
+                        if (isImgLocked) return;
+                        startItemDragOrResize(e, 'image', imgItem.id, 'move');
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelected({ kind: 'image', id: imgItem.id });
+                      }}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
-                        setCropImageId(imgItem.id);
+                        if (!isImgLocked) setCropImageId(imgItem.id);
                       }}
                       style={{
                         left: imgItem.x * zoom,
@@ -1531,12 +1587,20 @@ export function PdfEditorWorkspace({
                         opacity: imgItem.opacity,
                         mixBlendMode: imgItem.blendMode,
                       }}
-                      className={`absolute cursor-move ${
+                      className={`absolute ${
+                        isImgLocked ? 'cursor-default' : 'cursor-move touch-none'
+                      } ${
                         isSel
-                          ? 'ring-2 ring-blue-600 z-20'
+                          ? isImgLocked
+                            ? 'ring-2 ring-emerald-500 z-20'
+                            : 'ring-2 ring-blue-600 z-20'
                           : 'hover:ring-1 hover:ring-blue-400 z-10'
                       }`}
-                      title="Seret untuk pindah · Tarik sudut untuk skala · Klik 2× untuk Crop Bebas"
+                      title={
+                        isImgLocked
+                          ? 'Posisi terkunci (klik ✓ untuk buka kunci)'
+                          : 'Seret untuk pindah · Tarik sudut untuk skala · Klik 2× untuk Crop Bebas'
+                      }
                     >
                       <img
                         src={imgItem.processedDataUrl || imgItem.dataUrl}
@@ -1544,7 +1608,29 @@ export function PdfEditorWorkspace({
                         draggable={false}
                         className="w-full h-full object-fill pointer-events-none block"
                       />
+                      {isSel && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLockedImageIds((prev) => ({
+                              ...prev,
+                              [imgItem.id]: !prev[imgItem.id],
+                            }));
+                          }}
+                          title={isImgLocked ? 'Buka kunci posisi & ukuran' : 'Kunci posisi & ukuran'}
+                          className={`absolute -top-3.5 -right-2 w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center transition-colors z-30 ${
+                            isImgLocked
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-blue-600 hover:bg-emerald-600 text-white'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {isSel &&
+                        !isImgLocked &&
                         (['nw', 'ne', 'sw', 'se'] as ResizeHandle[]).map((corner) => (
                           <div
                             key={corner}
@@ -1584,8 +1670,8 @@ export function PdfEditorWorkspace({
         </div>
       </main>
 
-      {/* RIGHT INSPECTOR */}
-      <aside className="w-full lg:w-[315px] xl:w-[335px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col min-h-0 lg:h-full lg:overflow-hidden">
+      {/* DESKTOP RIGHT INSPECTOR */}
+      <aside className="hidden lg:flex w-[315px] xl:w-[335px] shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex-col min-h-0 h-full overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             {selectedText
@@ -2207,55 +2293,325 @@ export function PdfEditorWorkspace({
             </>
           )}
         </div>
+      </aside>
 
-        {/* Sticky Export Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs shrink-0 sticky bottom-0 z-10">
-          {exportProgress && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                <span className="truncate">{exportProgress.label}</span>
-                <span className="font-mono tabular-nums">{exportProgress.percent}%</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-blue-600 transition-all duration-150"
-                  style={{ width: `${exportProgress.percent}%` }}
+      {/* MOBILE STICKY BOTTOM EDIT DOCK */}
+      <MobileToolDock
+        activeToolId={mobileDockTool}
+        onSelectTool={setMobileDockTool}
+        tools={[
+          {
+            id: 'tools-add',
+            label: 'Tambah & Alat',
+            icon: FileEdit,
+            content: (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!loadedPdf}
+                    onClick={() => {
+                      if (activePage) {
+                        addNewTextAt(activePage.widthPt * 0.25, activePage.heightPt * 0.25);
+                        setMobileDockTool('properties');
+                      }
+                    }}
+                    className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold disabled:opacity-45"
+                  >
+                    + Tambah Teks
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!loadedPdf}
+                    onClick={() => imageInputRef.current?.click()}
+                    className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold disabled:opacity-45"
+                  >
+                    + Tambah Gambar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!loadedPdf}
+                    onClick={() => {
+                      setTool((t) => (t === 'grab-image' ? 'select' : 'grab-image'));
+                      setMobileDockTool(null);
+                    }}
+                    className={`py-2 px-3 rounded-lg border text-xs font-semibold disabled:opacity-45 ${
+                      tool === 'grab-image'
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    Ambil Area PDF
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!loadedPdf}
+                    onClick={() => {
+                      if (activePage) {
+                        addNewMaskAt(activePage.widthPt * 0.5, activePage.heightPt * 0.5);
+                        setMobileDockTool('properties');
+                      }
+                    }}
+                    className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold disabled:opacity-45"
+                  >
+                    + Whiteout
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={outputName}
+                  onChange={(e) => setOutputName(e.target.value)}
+                  placeholder="Nama File Output"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
                 />
               </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            disabled={!loadedPdf || exporting}
-            onClick={() => void handleDownloadEditedPdf()}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-          >
-            {exporting ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Menyimpan PDF...</span>
-              </>
+            ),
+          },
+          {
+            id: 'properties',
+            label: 'Properti Elemen',
+            icon: SlidersHorizontal,
+            badge: selected ? 'Aktif' : undefined,
+            content: selectedText ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">Edit Teks</span>
+                  <button
+                    type="button"
+                    onClick={deleteSelectedItem}
+                    className="text-xs text-red-600 font-medium"
+                  >
+                    Hapus
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  value={selectedText.text}
+                  onChange={(e) => updateSelectedText({ text: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => updateSelectedText({ bold: !selectedText.bold })}
+                    className={`px-2.5 py-1.5 rounded border text-xs ${
+                      selectedText.bold
+                        ? 'border-blue-600 bg-blue-50 text-blue-700'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    Tebal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSelectedText({ italic: !selectedText.italic })}
+                    className={`px-2.5 py-1.5 rounded border text-xs ${
+                      selectedText.italic
+                        ? 'border-blue-600 bg-blue-50 text-blue-700'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    Miring
+                  </button>
+                  <input
+                    type="color"
+                    value={selectedText.color}
+                    onChange={(e) => updateSelectedText({ color: e.target.value })}
+                    className="w-8 h-7 rounded cursor-pointer ml-auto"
+                  />
+                </div>
+                <input
+                  type="range"
+                  min={6}
+                  max={48}
+                  step={0.5}
+                  value={selectedText.fontSizePt}
+                  onChange={(e) => updateSelectedText({ fontSizePt: Number(e.target.value) })}
+                  className="w-full accent-blue-600"
+                />
+              </div>
+            ) : selectedImage ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLockedImageIds((prev) => ({
+                        ...prev,
+                        [selectedImage.id]: !prev[selectedImage.id],
+                      }))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                      lockedImageIds[selectedImage.id]
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-emerald-600 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>
+                      {lockedImageIds[selectedImage.id] ? 'Terkunci (Klik Buka)' : 'Kunci Posisi'}
+                    </span>
+                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setCropImageId(selectedImage.id)}
+                      className="px-2.5 py-1.5 rounded border border-blue-200 text-xs font-medium text-blue-700"
+                    >
+                      Crop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={deleteSelectedItem}
+                      className="px-2.5 py-1.5 rounded border border-slate-200 text-xs text-red-600"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+                {activePage && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Skala Lebar</span>
+                      <span className="font-mono">
+                        {Math.round((selectedImage.width / Math.max(1, activePage.widthPt)) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={100}
+                      value={Math.max(
+                        5,
+                        Math.min(
+                          100,
+                          Math.round((selectedImage.width / Math.max(1, activePage.widthPt)) * 100)
+                        )
+                      )}
+                      onChange={(e) => {
+                        const pct = Number(e.target.value) / 100;
+                        const nextW = Math.max(20, activePage.widthPt * pct);
+                        const ratio = selectedImage.height / Math.max(1, selectedImage.width);
+                        updateSelectedImage({
+                          width: nextW,
+                          height: Math.max(14, nextW * ratio),
+                        });
+                      }}
+                      className="w-full accent-blue-600"
+                    />
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-1.5">
+                  {BLEND_MODE_OPTIONS.map((bm) => (
+                    <button
+                      key={bm.id}
+                      type="button"
+                      onClick={() => updateSelectedImage({ blendMode: bm.id })}
+                      className={`py-1.5 rounded border text-xs ${
+                        selectedImage.blendMode === bm.id
+                          ? 'border-blue-600 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {bm.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center justify-between text-xs cursor-pointer">
+                  <span>Hapus Latar Solid</span>
+                  <input
+                    type="checkbox"
+                    checked={selectedImage.removeSolidBg}
+                    onChange={(e) => updateSelectedImage({ removeSolidBg: e.target.checked })}
+                    className="rounded accent-blue-600"
+                  />
+                </label>
+              </div>
+            ) : selectedMask ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold">Penutup Area (Whiteout)</span>
+                  <button
+                    type="button"
+                    onClick={deleteSelectedItem}
+                    className="text-xs text-red-600 font-medium"
+                  >
+                    Hapus
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  {['#ffffff', '#f8fafc', '#fef9c3', '#000000'].map((swatch) => (
+                    <button
+                      key={swatch}
+                      type="button"
+                      onClick={() => updateSelectedMask({ color: swatch })}
+                      style={{ backgroundColor: swatch }}
+                      className="w-7 h-7 rounded border border-slate-300"
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={selectedMask.color}
+                    onChange={(e) => updateSelectedMask({ color: e.target.value })}
+                    className="w-10 h-7 rounded ml-auto"
+                  />
+                </div>
+              </div>
             ) : (
-              <>
-                <Download className="w-4 h-4" />
-                <span>Unduh PDF Hasil Edit</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            disabled={!loadedPdf || exporting}
-            onClick={handleDriveUpload}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-            title={`Unggah langsung ke ${activeDriveFolder.pathLabel}`}
-          >
-            <CloudUpload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="truncate">Unggah ke Drive ({activeDriveFolder.name})</span>
-          </button>
-        </div>
-      </aside>
+              <p className="py-4 text-center text-xs text-slate-500">
+                Ketuk teks atau gambar pada halaman PDF di atas untuk mengedit propertinya.
+              </p>
+            ),
+          },
+          {
+            id: 'layers',
+            label: 'Halaman & Editan',
+            icon: Layers,
+            badge: loadedPdf ? loadedPdf.pages.length : 0,
+            content: !loadedPdf ? (
+              <button
+                type="button"
+                onClick={() => pdfInputRef.current?.click()}
+                className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+              >
+                Pilih File PDF
+              </button>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold">Pilih Halaman PDF</span>
+                  <button
+                    type="button"
+                    onClick={() => pdfInputRef.current?.click()}
+                    className="text-blue-600 font-medium"
+                  >
+                    Ganti PDF
+                  </button>
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {loadedPdf.pages.map((p) => (
+                    <button
+                      key={p.pageNumber}
+                      type="button"
+                      onClick={() => {
+                        setActivePageIndex(p.pageIndex);
+                        setSelected(null);
+                      }}
+                      className={`shrink-0 px-3 py-1.5 rounded-lg border text-xs font-mono ${
+                        p.pageIndex === activePageIndex
+                          ? 'border-blue-600 bg-blue-50 text-blue-700 font-bold'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      Hal {p.pageNumber}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ),
+          },
+        ]}
+      />
 
       {/* Freeform Crop Modal for placed/extracted images inside PDF Editor */}
       {cropTargetImage && (

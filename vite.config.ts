@@ -27,6 +27,14 @@ export default defineConfig(() => {
           scope: '/',
           lang: 'id',
           categories: ['productivity', 'utilities'],
+          file_handlers: [
+            {
+              action: '/',
+              accept: {
+                'application/pdf': ['.pdf'],
+              },
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

@@ -3,7 +3,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import JSZip from 'jszip';
 import { ExportImageFormat, ExtractedPdfPage, PdfToImageSettings } from '../types/pdf';
 import { sanitizeFileName } from './paperSizes';
-import { drawFreeWatermarkOnCanvas } from './watermark';
+import { drawFreeWatermarkOnCanvas, preloadWatermarkIcon } from './watermark';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -89,7 +89,8 @@ export async function renderPdfPageToBlob(
   await page.render({ canvasContext: ctx, viewport, canvas }).promise;
 
   if (applyWatermark) {
-    drawFreeWatermarkOnCanvas(ctx, canvas.width, canvas.height);
+    const iconImg = await preloadWatermarkIcon();
+    drawFreeWatermarkOnCanvas(ctx, canvas.width, canvas.height, iconImg);
   }
 
   const mime = getMimeFromFormat(settings.format);
